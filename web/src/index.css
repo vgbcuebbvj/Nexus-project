@@ -1,0 +1,477 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body {
+    min-height: 100%;
+    overflow-x: clip;
+    background-color: #061019;
+    scrollbar-width: none; /* Firefox */
+    -ms-overflow-style: none; /* IE / old Edge */
+  }
+
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  #root {
+    min-height: 100%;
+    overflow-x: clip;
+    background-color: transparent;
+  }
+}
+
+.nexus-glass {
+  background-color: var(--nexus-glass-bg, rgba(10, 18, 30, 0.62));
+  border: 1px solid var(--nexus-glass-border, rgba(255, 255, 255, 0.14));
+  border-radius: 24px;
+  backdrop-filter: blur(var(--nexus-glass-blur, 12px)) saturate(120%);
+  -webkit-backdrop-filter: blur(var(--nexus-glass-blur, 12px)) saturate(120%);
+  box-shadow:
+    0 18px 46px -24px rgba(0, 0, 0, 0.58),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  transition:
+    border-color 650ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 650ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 650ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nexus-glass-card {
+  padding: 20px;
+}
+
+.nexus-glass-card:hover {
+  border-color: rgba(186, 230, 253, 0.28);
+  box-shadow:
+    0 22px 52px -22px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.nexus-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 5px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.14);
+  outline: none;
+}
+
+.nexus-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: #7dd3fc;
+  border: 2px solid #0b1220;
+  box-shadow: 0 0 0 2px rgba(125, 211, 252, 0.22);
+  transition: transform 150ms ease;
+}
+
+.nexus-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+.nexus-slider::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: #7dd3fc;
+  border: 2px solid #0b1220;
+  box-shadow: 0 0 0 2px rgba(125, 211, 252, 0.22);
+}
+
+@keyframes nexus-logo-wave {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.nexus-logo-wave {
+  animation: nexus-logo-wave 3.4s linear infinite;
+}
+
+.nexus-logo-wave-static {
+  stroke-dashoffset: 12;
+  opacity: 0.72;
+}
+
+/* Адаптивная 6-колоночная Bento-сетка с плотной укладкой */
+.nexus-bento-grid {
+  display: grid;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  gap: 14px;
+  grid-auto-flow: dense;
+  grid-auto-rows: minmax(104px, auto);
+}
+
+@media (min-width: 768px) {
+  .nexus-bento-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
+  }
+}
+
+@media (min-width: 1280px) {
+  .nexus-bento-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 18px;
+  }
+}
+
+/* Во время ресайза отключаем выделение текста и перехват курсора в iframe (Spotify / Яндекс) */
+body.nexus-resizing,
+body.nexus-resizing * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+body.nexus-resizing[data-resize-axis='x'] {
+  cursor: ew-resize !important;
+}
+
+body.nexus-resizing[data-resize-axis='y'] {
+  cursor: ns-resize !important;
+}
+
+body.nexus-resizing[data-resize-axis='xy'] {
+  cursor: nwse-resize !important;
+}
+
+body.nexus-resizing iframe {
+  pointer-events: none !important;
+}
+
+/* Компактный режим для узких карточек (1–2 колонки) */
+[data-compact='true'] form {
+  flex-wrap: wrap;
+}
+
+[data-compact='true'] h2 {
+  font-size: 0.95rem;
+}
+
+/* Тонкий стеклянный скроллбар для карточек, шпаргалки и чата ИИ */
+.nexus-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 197, 233, 0.28) transparent;
+}
+
+.nexus-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.nexus-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.nexus-scroll::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background: rgba(148, 197, 233, 0.26);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition: background-color 150ms ease;
+}
+
+.nexus-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(125, 211, 252, 0.45);
+}
+
+.nexus-scroll::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Синхронный плавный переход цветов при смене День ↔ Ночь (не трогаем слои тайлов Leaflet) */
+.nexus-theme-switching,
+.nexus-theme-switching *:not(.leaflet-pane):not(.leaflet-tile):not(.leaflet-tile-container),
+.nexus-theme-switching *::before,
+.nexus-theme-switching *::after {
+  transition-property: color, background-color, border-color, box-shadow, fill, stroke !important;
+  transition-duration: 650ms !important;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+/* Дневная тема: светлое стекло и тёмные читаемые шрифты */
+.nexus-theme-day {
+  color: #0f172a;
+}
+
+.nexus-theme-day .nexus-glass {
+  box-shadow:
+    0 18px 42px -22px rgba(15, 23, 42, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.nexus-theme-day .nexus-glass-card:hover {
+  border-color: rgba(14, 116, 144, 0.36);
+  box-shadow:
+    0 22px 48px -20px rgba(15, 23, 42, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+/* Перевод светлых текстовых классов в тёмные в дневном режиме */
+.nexus-theme-day :is(.text-white, .text-slate-100, .text-slate-100\/85, .text-slate-100\/90) {
+  color: #0f172a;
+}
+
+.nexus-theme-day :is(.text-slate-200, .text-slate-200\/90, .text-slate-200\/85, .text-slate-200\/75) {
+  color: #1e293b;
+}
+
+.nexus-theme-day :is(.text-slate-300, .text-slate-300\/90, .text-slate-300\/85, .text-slate-300\/80, .text-slate-300\/75) {
+  color: #334155;
+}
+
+.nexus-theme-day :is(.text-slate-400, .text-slate-500) {
+  color: #475569;
+}
+
+/* Акцентные подписи делаем насыщеннее для контраста на светлом стекле */
+.nexus-theme-day :is(.text-sky-200, .text-sky-200\/85, .text-sky-200\/80, .text-sky-300, .text-sky-100) {
+  color: #0369a1;
+}
+
+.nexus-theme-day :is(.text-emerald-300, .text-emerald-200) {
+  color: #047857;
+}
+
+.nexus-theme-day :is(.text-amber-300, .text-amber-200, .text-amber-100) {
+  color: #b45309;
+}
+
+.nexus-theme-day :is(.text-rose-300, .text-rose-200) {
+  color: #be123c;
+}
+
+/* Поля ввода и вторичные плашки в дневном режиме (приглушённые, без ослепительного белого) */
+.nexus-theme-day :is(input, textarea):not(.nexus-slider) {
+  background-color: rgba(226, 234, 243, 0.56);
+  border-color: rgba(15, 23, 42, 0.16);
+  color: #0f172a;
+}
+
+.nexus-theme-day :is(input, textarea)::placeholder {
+  color: #475569;
+}
+
+.nexus-theme-day .bg-slate-100\/80 {
+  background-color: rgba(222, 232, 242, 0.48);
+}
+
+.nexus-theme-day .bg-white\/70 {
+  background-color: rgba(226, 235, 244, 0.52);
+}
+
+.nexus-theme-day :is(.border-white\/5, .border-white\/10, .border-white\/12, .border-white\/15, .border-white\/20, .border-white\/25) {
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+.nexus-theme-day :is(.bg-white\/5, .bg-white\/\[0\.03\], .bg-white\/\[0\.04\], .bg-white\/\[0\.05\], .bg-white\/\[0\.06\], .bg-white\/\[0\.08\], .bg-white\/10, .bg-white\/15, .bg-white\/16) {
+  background-color: rgba(15, 23, 42, 0.06);
+}
+
+.nexus-theme-day :is(.bg-black\/15, .bg-black\/25, .bg-black\/30, .bg-black\/35, .bg-black\/40) {
+  background-color: rgba(15, 23, 42, 0.07);
+}
+
+/* Светлый текст сохраняем на ярких цветных кнопках, бейджах и тёмных блоках кода / калькуляторе */
+.nexus-theme-day :is(
+  .bg-sky-600,
+  .bg-sky-600\/85,
+  .bg-emerald-600,
+  .bg-blue-600,
+  .bg-rose-600,
+  .bg-red-600,
+  .bg-sky-500,
+  .bg-slate-800,
+  .bg-slate-900,
+  .bg-black\/50,
+  .bg-black\/80,
+  .bg-gradient-to-br,
+  .bg-gradient-to-r,
+  .bg-gradient-to-tr
+),
+.nexus-theme-day :is(
+  .bg-sky-600,
+  .bg-sky-600\/85,
+  .bg-emerald-600,
+  .bg-blue-600,
+  .bg-rose-600,
+  .bg-red-600,
+  .bg-sky-500,
+  .bg-slate-800,
+  .bg-slate-900,
+  .bg-black\/50,
+  .bg-black\/80,
+  .bg-gradient-to-br,
+  .bg-gradient-to-r,
+  .bg-gradient-to-tr
+) * {
+  color: #f8fafc;
+}
+
+/* Тёмный экран калькулятора и блоки кода в дневном режиме остаются тёмными и контрастными */
+.nexus-theme-day :is(.bg-slate-900, .bg-black\/50, .bg-black\/80) {
+  background-color: #0f172a;
+}
+
+.nexus-theme-day :is(.bg-slate-900, .bg-black\/50) code {
+  color: #7dd3fc;
+}
+
+/* Боковые панели «Заметки», «Настройки» и закладка тоже становятся спокойным светлым стеклом */
+.nexus-theme-day aside,
+.nexus-theme-day .bg-slate-950\/88,
+.nexus-theme-day .bg-slate-950\/90,
+.nexus-theme-day .bg-slate-950\/92 {
+  background-color: rgba(214, 226, 238, 0.92);
+  color: #0f172a;
+}
+
+/* Тёмные кнопки внутри светлых виджетов (например «Старт» в Таймере в дневном режиме) */
+.nexus-theme-day .bg-slate-900,
+.nexus-theme-day .bg-slate-900 *,
+.nexus-theme-day .bg-black\/50,
+.nexus-theme-day .bg-black\/50 *,
+.nexus-theme-day .bg-black\/80,
+.nexus-theme-day .bg-black\/80 * {
+  color: #f8fafc;
+}
+
+/* Иконка луны/солнца и активные вкладки */
+.nexus-theme-day .nexus-nav-active {
+  background-color: rgba(232, 240, 248, 0.78);
+  color: #0f172a;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+}
+
+/* Мягкое оранжевое свечение для кнопки инструкции к ИИ */
+@keyframes nexus-amber-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 0 rgba(251, 146, 60, 0.35),
+      0 0 10px rgba(249, 115, 22, 0.35);
+  }
+  50% {
+    box-shadow:
+      0 0 0 4px rgba(251, 146, 60, 0),
+      0 0 16px rgba(251, 146, 60, 0.62);
+  }
+}
+
+.nexus-amber-glow {
+  animation: nexus-amber-pulse 2.4s ease-in-out infinite;
+}
+
+/* Leaflet-карта внутри стеклянного виджета «Карты и поиск» */
+.nexus-leaflet-container {
+  z-index: 1;
+  font-family: inherit;
+}
+
+.nexus-leaflet-container .leaflet-tile-pane {
+  transition: filter 0.25s ease !important;
+  will-change: filter;
+}
+
+.nexus-leaflet-container .leaflet-control-zoom {
+  border: none !important;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25) !important;
+  border-radius: 12px !important;
+  overflow: hidden;
+  margin: 10px !important;
+}
+
+.nexus-leaflet-container .leaflet-control-zoom a {
+  width: 28px !important;
+  height: 28px !important;
+  line-height: 26px !important;
+  font-size: 15px !important;
+  border-bottom-width: 1px !important;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.nexus-map-dark {
+  background: #0b1320;
+}
+
+.nexus-map-dark .leaflet-tile-pane,
+.map-dark .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(88%);
+}
+
+.nexus-map-dark .leaflet-control-zoom a {
+  background: rgba(15, 23, 42, 0.86) !important;
+  color: #e2e8f0 !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+.nexus-map-dark .leaflet-control-zoom a:hover {
+  background: rgba(14, 165, 233, 0.32) !important;
+  color: #f8fafc !important;
+}
+
+.nexus-map-dark .leaflet-control-attribution {
+  background: rgba(10, 18, 30, 0.72) !important;
+  color: rgba(203, 213, 225, 0.85) !important;
+  font-size: 9px !important;
+  padding: 1px 6px !important;
+  border-top-left-radius: 8px;
+}
+
+.nexus-map-dark .leaflet-control-attribution a {
+  color: #7dd3fc !important;
+}
+
+.nexus-map-light {
+  background: #e2e8f0;
+}
+
+.nexus-map-light .leaflet-tile-pane {
+  filter: none;
+}
+
+.nexus-map-light .leaflet-control-zoom a {
+  background: rgba(248, 250, 252, 0.9) !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+}
+
+.nexus-map-light .leaflet-control-zoom a:hover {
+  background: rgba(224, 242, 254, 0.98) !important;
+  color: #0369a1 !important;
+}
+
+.nexus-map-light .leaflet-control-attribution {
+  background: rgba(248, 250, 252, 0.78) !important;
+  color: #334155 !important;
+  font-size: 9px !important;
+  padding: 1px 6px !important;
+  border-top-left-radius: 8px;
+}
+
+.nexus-map-light .leaflet-control-attribution a {
+  color: #0369a1 !important;
+}
+
+/* В дневном режиме не перекрашиваем атрибуцию/кнопки тёмной карты в тёмный цвет */
+.nexus-theme-day .nexus-map-dark .leaflet-control-attribution,
+.nexus-theme-day .nexus-map-dark .leaflet-control-zoom a {
+  color: #e2e8f0 !important;
+}
+
+.nexus-theme-day .nexus-map-dark .leaflet-control-attribution a {
+  color: #7dd3fc !important;
+}
+
+.nexus-map-pin {
+  background: transparent !important;
+  border: none !important;
+}
