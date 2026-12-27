@@ -39,6 +39,14 @@
     background-color 650ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* Облегчённый backdrop-filter на мобильных и сенсорных экранах (без просадки FPS) */
+@media (max-width: 768px), (pointer: coarse) {
+  .nexus-glass {
+    backdrop-filter: blur(6px) saturate(110%);
+    -webkit-backdrop-filter: blur(6px) saturate(110%);
+  }
+}
+
 .nexus-glass-card {
   padding: 20px;
 }

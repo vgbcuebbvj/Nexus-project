@@ -279,18 +279,40 @@ export function AudioHubProvider({ children }) {
       const clampedTarget = Math.max(0, Math.min(1, target));
       const startVol = currentVolRef.current;
 
-      if (durationMs <= 0 || Math.abs(clampedTarget - startVol) < 0.005) {
+      // Если вкладка скрыта, завершаем изменение громкости без лишнего rAF
+      if (
+        (typeof document !== 'undefined' && document.hidden) ||
+        durationMs <= 0 ||
+        Math.abs(clampedTarget - startVol) < 0.005
+      ) {
         applyRawVolume(clampedTarget);
         return Promise.resolve();
       }
 
+      const isMobileLike =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(max-width: 768px), (pointer: coarse)').matches;
+      const minStepMs = isMobileLike ? 33 : 0;
+
       return new Promise((resolve) => {
         const startTime = performance.now();
+        let lastUpdate = 0;
+
         const tick = (now) => {
+          if (typeof document !== 'undefined' && document.hidden) {
+            applyRawVolume(clampedTarget);
+            fadeRafRef.current = null;
+            resolve();
+            return;
+          }
+
           const progress = Math.min(1, (now - startTime) / durationMs);
-          const eased = 0.5 - 0.5 * Math.cos(progress * Math.PI);
-          const nextVol = startVol + (clampedTarget - startVol) * eased;
-          applyRawVolume(nextVol);
+          if (progress >= 1 || now - lastUpdate >= minStepMs) {
+            lastUpdate = now;
+            const eased = 0.5 - 0.5 * Math.cos(progress * Math.PI);
+            const nextVol = startVol + (clampedTarget - startVol) * eased;
+            applyRawVolume(nextVol);
+          }
 
           if (progress < 1) {
             fadeRafRef.current = requestAnimationFrame(tick);

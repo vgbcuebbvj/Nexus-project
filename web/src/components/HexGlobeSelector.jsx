@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowRight,
@@ -263,6 +263,21 @@ function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
+function readPerformanceFlags() {
+  if (typeof window === 'undefined') {
+    return { isCoarse: false, reducedMotion: false, lowCores: false };
+  }
+  const isCoarse = Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+  const reducedMotion = Boolean(
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+  );
+  const lowCores =
+    typeof navigator !== 'undefined' &&
+    typeof navigator.hardwareConcurrency === 'number' &&
+    navigator.hardwareConcurrency <= 4;
+  return { isCoarse, reducedMotion, lowCores };
+}
+
 function HexGlobeSelector({
   apps,
   selectedApps,
@@ -275,8 +290,11 @@ function HexGlobeSelector({
     w: typeof window !== 'undefined' ? window.innerWidth : 1280,
     h: typeof window !== 'undefined' ? window.innerHeight : 800,
   }));
-  const [rotMat, setRotMat] = useState(IDENTITY_MAT);
-  const [zoom, setZoom] = useState(DEFAULT_ZOOM);
+  const [perfFlags, setPerfFlags] = useState(readPerformanceFlags);
+  const [pageHidden, setPageHidden] = useState(() =>
+    typeof document !== 'undefined' ? document.hidden : false,
+  );
+  const [zoomPercent, setZoomPercent] = useState(Math.round(DEFAULT_ZOOM * 100));
   // Плавный подъём сферы снизу к центру при заходе на сайт
   const [arrived, setArrived] = useState(false);
   const [slideIndex, setSlideIndex] = useState(0);
@@ -285,6 +303,11 @@ function HexGlobeSelector({
   const [topVisible, setTopVisible] = useState(false);
 
   const stageRef = useRef(null);
+  const haloRef = useRef(null);
+  const coreRef = useRef(null);
+  const shellRefs = useRef(new Map());
+  const labelRefs = useRef(new Map());
+
   const draggingRef = useRef(false);
   const hoveredRef = useRef(false);
   const pointerStartRef = useRef({ x: 0, y: 0 });
@@ -294,10 +317,173 @@ function HexGlobeSelector({
   const rotMatRef = useRef(IDENTITY_MAT);
   const zoomRef = useRef(DEFAULT_ZOOM);
   const targetZoomRef = useRef(DEFAULT_ZOOM);
+  const lastZoomPctRef = useRef(Math.round(DEFAULT_ZOOM * 100));
   const activePointersRef = useRef(new Map());
   const pinchStartDistRef = useRef(null);
   const pinchStartZoomRef = useRef(DEFAULT_ZOOM);
   const frameCountRef = useRef(0);
+  const lastAutoTickRef = useRef(0);
+
+  const isMobile = viewport.w <= 768 || perfFlags.isCoarse;
+  const isLowPower = isMobile || perfFlags.lowCores;
+  const effectiveAnimated = animated && !perfFlags.reducedMotion;
+
+  const tiles = useMemo(() => buildSphereTiles(apps), [apps]);
+
+  const selectedSet = useMemo(() => new Set(selectedApps), [selectedApps]);
+  const selectedSetRef = useRef(selectedSet);
+  useEffect(() => {
+    selectedSetRef.current = selectedSet;
+  }, [selectedSet]);
+
+  const baseRadius = isMobile
+    ? Math.min(viewport.w * 0.48, viewport.h * 0.38, 250)
+    : Math.min(viewport.w * 0.4, viewport.h * 0.5, 420);
+
+  const getGeometry = useCallback(
+    (z) => {
+      const sphereRadius = baseRadius * (0.56 + z * 0.62);
+      const hexW = sphereRadius * 0.425;
+      const hexH = hexW * HEX_ASPECT;
+      const perspectivePx = sphereRadius * 3.4;
+      const coreDiameter = sphereRadius * 1.94;
+      return { sphereRadius, hexW, hexH, perspectivePx, coreDiameter };
+    },
+    [baseRadius],
+  );
+
+  // Реактивное отслеживание pointer: coarse / prefers-reduced-motion
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const coarseMq = window.matchMedia('(pointer: coarse)');
+    const motionMq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = () => setPerfFlags(readPerformanceFlags());
+
+    coarseMq.addEventListener?.('change', onChange);
+    motionMq.addEventListener?.('change', onChange);
+    return () => {
+      coarseMq.removeEventListener?.('change', onChange);
+      motionMq.removeEventListener?.('change', onChange);
+    };
+  }, []);
+
+  // Пауза анимации и слайд-шоу при сворачивании/переключении вкладки
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const onVisibility = () => setPageHidden(document.hidden);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
+  // Прямое обновление DOM без re-render React (0 реконсиляций при вращении)
+  const applyTransformsToDom = useCallback(
+    (mat, z) => {
+      const { sphereRadius, hexW, hexH, perspectivePx, coreDiameter } = getGeometry(z);
+      const stageEl = stageRef.current;
+      if (stageEl) {
+        stageEl.style.perspective = `${perspectivePx.toFixed(0)}px`;
+      }
+      if (coreRef.current) {
+        coreRef.current.style.width = `${coreDiameter}px`;
+        coreRef.current.style.height = `${coreDiameter}px`;
+      }
+      if (haloRef.current) {
+        const haloSize = coreDiameter * 1.12;
+        haloRef.current.style.width = `${haloSize}px`;
+        haloRef.current.style.height = `${haloSize}px`;
+      }
+
+      const cullZ = isMobile ? 0.04 : -0.1;
+      const labelCullZ = isMobile ? 0.16 : 0.12;
+      const selSet = selectedSetRef.current;
+
+      for (const tile of tiles) {
+        const shellEl = shellRefs.current.get(tile.key);
+        const labelEl = labelRefs.current.get(tile.key);
+        const n = applyMat3(mat, tile.node.n);
+
+        if (n[2] < cullZ) {
+          if (shellEl) {
+            shellEl.style.visibility = 'hidden';
+            shellEl.style.opacity = '0';
+          }
+          if (labelEl) {
+            labelEl.style.visibility = 'hidden';
+            labelEl.style.opacity = '0';
+          }
+          continue;
+        }
+
+        const ndotl = clamp(dot(n, LIGHT_DIR), 0, 1);
+        const limbFade = clamp((n[2] + 0.04) / 0.36, 0, 1);
+        const shade = 0.48 + ndotl * 0.52;
+
+        const tx = n[0] * sphereRadius;
+        const ty = n[1] * sphereRadius;
+        const tz = n[2] * sphereRadius;
+
+        const rawU = [1 - n[0] * n[0], -n[0] * n[1], -n[0] * n[2]];
+        const uLen = Math.hypot(rawU[0], rawU[1], rawU[2]);
+        const u =
+          uLen > 1e-4 ? [rawU[0] / uLen, rawU[1] / uLen, rawU[2] / uLen] : [1, 0, 0];
+        const v = normalize(cross(n, u));
+
+        const zOrder = Math.round((n[2] + 1) * 50);
+
+        if (shellEl) {
+          const isWidget = tile.kind === 'widget';
+          const isEnabled = isWidget && selSet.has(tile.app.id);
+          const opacityMul =
+            tile.kind === 'brand' ? 1 : isWidget ? (isEnabled ? 0.98 : 0.9) : 0.78;
+          // На мобильных убираем per-tile filter: brightness(), чтобы GPU не пересоздавал слои
+          const shellFilter = isLowPower
+            ? ''
+            : tile.kind === 'brand'
+              ? `brightness(${(0.84 + shade * 0.24).toFixed(2)})`
+              : isWidget
+                ? `brightness(${(isEnabled ? 0.9 + shade * 0.18 : 0.75 + shade * 0.3).toFixed(2)})`
+                : `brightness(${(0.72 + shade * 0.3).toFixed(2)})`;
+
+          const shellOpacity = isLowPower
+            ? limbFade * opacityMul * (0.72 + shade * 0.28)
+            : limbFade * opacityMul;
+
+          shellEl.style.visibility = 'visible';
+          shellEl.style.width = `${hexW}px`;
+          shellEl.style.height = `${hexH}px`;
+          shellEl.style.transform = `matrix3d(${u[0].toFixed(4)},${u[1].toFixed(4)},${u[2].toFixed(4)},0,${v[0].toFixed(4)},${v[1].toFixed(4)},${v[2].toFixed(4)},0,${n[0].toFixed(4)},${n[1].toFixed(4)},${n[2].toFixed(4)},0,${tx.toFixed(1)},${ty.toFixed(1)},${tz.toFixed(1)},1) translate(-50%, -50%)`;
+          shellEl.style.opacity = shellOpacity.toFixed(3);
+          shellEl.style.zIndex = String(zOrder);
+          shellEl.style.filter = shellFilter;
+        }
+
+        if (labelEl) {
+          const labelFade = clamp((n[2] - labelCullZ) / 0.34, 0, 1);
+          if (labelFade <= 0.02) {
+            labelEl.style.visibility = 'hidden';
+            labelEl.style.opacity = '0';
+          } else {
+            const proj = perspectivePx / Math.max(120, perspectivePx - tz);
+            const screenX = tx * proj;
+            const screenY = ty * proj;
+            const labelScale = clamp(0.7 + Math.max(0, n[2]) * 0.3, 0.7, 1);
+
+            labelEl.style.visibility = 'visible';
+            labelEl.style.width = `${hexW * 0.86}px`;
+            labelEl.style.transform = `translate3d(${screenX.toFixed(1)}px, ${screenY.toFixed(1)}px, 0) translate(-50%, -50%) scale(${labelScale.toFixed(3)})`;
+            labelEl.style.opacity = (tile.kind === 'filler' ? labelFade * 0.78 : labelFade).toFixed(3);
+            labelEl.style.zIndex = String(zOrder);
+          }
+        }
+      }
+    },
+    [getGeometry, isLowPower, isMobile, tiles],
+  );
+
+  // Первоначальная расстановка и обновление при ресайзе/выборе виджетов
+  useEffect(() => {
+    applyTransformsToDom(rotMatRef.current, zoomRef.current);
+  }, [applyTransformsToDom, selectedSet]);
 
   useEffect(() => {
     let r1 = 0;
@@ -313,11 +499,10 @@ function HexGlobeSelector({
     };
   }, []);
 
-  // Плавный 2-слойный crossfade слайд-шоу с предзагрузкой следующего фото
+  // Плавный 2-слойный crossfade слайд-шоу (останавливается при скрытой вкладке или скрытой сфере)
   useEffect(() => {
-    if (SLIDESHOW_IMAGES.length <= 1 || hidden) return undefined;
+    if (SLIDESHOW_IMAGES.length <= 1 || hidden || pageHidden) return undefined;
 
-    // Предзагружаем следующий кадр заранее, чтобы переход шёл без рывков
     const nextIdx = (slideIndex + 1) % SLIDESHOW_IMAGES.length;
     const preloader = new window.Image();
     preloader.src = SLIDESHOW_IMAGES[nextIdx];
@@ -326,7 +511,7 @@ function HexGlobeSelector({
       setSlideIndex((prev) => (prev + 1) % SLIDESHOW_IMAGES.length);
     }, SLIDE_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [hidden, slideIndex]);
+  }, [hidden, pageHidden, slideIndex]);
 
   useEffect(() => {
     const nextSrc = SLIDESHOW_IMAGES[slideIndex];
@@ -383,26 +568,32 @@ function HexGlobeSelector({
     return () => el.removeEventListener('wheel', handleWheel);
   }, []);
 
-  // Цикл 3D-вращения, инерции и зума (при скрытии останавливается полностью)
+  // Цикл 3D-вращения, инерции и зума (на паузе, если вкладка или сфера скрыты)
   useEffect(() => {
-    if (hidden) return undefined;
+    if (hidden || pageHidden) return undefined;
     let frameId = 0;
 
-    const tick = () => {
+    const tick = (now) => {
       let dirty = false;
       const z = zoomRef.current;
       const tz = targetZoomRef.current;
 
       if (Math.abs(tz - z) > 0.001) {
-        const nextZ = z + (animated ? (tz - z) * 0.14 : tz - z);
+        const nextZ = z + (effectiveAnimated ? (tz - z) * 0.14 : tz - z);
         zoomRef.current = nextZ;
-        setZoom(nextZ);
+        dirty = true;
+        const pct = Math.round(nextZ * 100);
+        if (pct !== lastZoomPctRef.current) {
+          lastZoomPctRef.current = pct;
+          setZoomPercent(pct);
+        }
       }
 
-      if (!draggingRef.current && activePointersRef.current.size < 2) {
+      const isDragging = draggingRef.current || activePointersRef.current.size >= 2;
+      if (!isDragging) {
         let { yaw, pitch } = velocityRef.current;
 
-        if (animated) {
+        if (effectiveAnimated) {
           const hasInertia = Math.abs(yaw) > 0.00018 || Math.abs(pitch) > 0.00018;
           if (hasInertia) {
             let next = mulMat3(rotYMat(yaw), rotMatRef.current);
@@ -413,8 +604,14 @@ function HexGlobeSelector({
             velocityRef.current = { yaw, pitch };
             dirty = true;
           } else if (!hoveredRef.current) {
-            rotMatRef.current = mulMat3(rotYMat(0.002), rotMatRef.current);
-            dirty = true;
+            // На мобильных / слабых устройствах ограничиваем авто-вращение до ~30 FPS
+            const idleInterval = isLowPower ? 33 : 0;
+            if (now - lastAutoTickRef.current >= idleInterval) {
+              const step = isLowPower ? 0.0036 : 0.002;
+              lastAutoTickRef.current = now;
+              rotMatRef.current = mulMat3(rotYMat(step), rotMatRef.current);
+              dirty = true;
+            }
           }
         } else {
           velocityRef.current = { yaw: 0, pitch: 0 };
@@ -426,7 +623,7 @@ function HexGlobeSelector({
         if (frameCountRef.current % 16 === 0) {
           rotMatRef.current = orthonormalize(rotMatRef.current);
         }
-        setRotMat(rotMatRef.current);
+        applyTransformsToDom(rotMatRef.current, zoomRef.current);
       }
 
       frameId = requestAnimationFrame(tick);
@@ -434,20 +631,12 @@ function HexGlobeSelector({
 
     frameId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frameId);
-  }, [animated, hidden]);
+  }, [applyTransformsToDom, effectiveAnimated, hidden, isLowPower, pageHidden]);
 
-  const isMobile = viewport.w < 768;
-  const tiles = useMemo(() => buildSphereTiles(apps), [apps]);
-
-  const baseRadius = isMobile
-    ? Math.min(viewport.w * 0.48, viewport.h * 0.38, 250)
-    : Math.min(viewport.w * 0.4, viewport.h * 0.5, 420);
-  const sphereRadius = baseRadius * (0.56 + zoom * 0.62);
-
-  const hexW = sphereRadius * 0.425;
-  const hexH = hexW * HEX_ASPECT;
-  const perspectivePx = sphereRadius * 3.4;
-  const coreDiameter = sphereRadius * 1.94;
+  const initialGeo = getGeometry(DEFAULT_ZOOM);
+  const iconBoxSize = Math.max(28, Math.round(initialGeo.hexW * 0.31));
+  const iconGlyphSize = Math.max(15, Math.round(initialGeo.hexW * 0.16));
+  const logoSize = Math.max(34, Math.round(initialGeo.hexW * 0.39));
 
   const adjustZoom = (nextZoom) => {
     targetZoomRef.current = clamp(nextZoom, MIN_ZOOM, MAX_ZOOM);
@@ -503,6 +692,7 @@ function HexGlobeSelector({
     const dy = e.clientY - lastPointerRef.current.y;
     lastPointerRef.current = { x: e.clientX, y: e.clientY };
 
+    const { sphereRadius } = getGeometry(zoomRef.current);
     const speed = 1 / Math.max(200, sphereRadius * 0.92);
     const yaw = dx * speed;
     const pitch = -dy * speed;
@@ -511,11 +701,11 @@ function HexGlobeSelector({
     next = mulMat3(rotXMat(pitch), next);
     rotMatRef.current = orthonormalize(next);
 
-    if (animated) {
+    if (effectiveAnimated) {
       velocityRef.current = { yaw: yaw * 0.72, pitch: pitch * 0.72 };
     }
 
-    setRotMat(rotMatRef.current);
+    applyTransformsToDom(rotMatRef.current, zoomRef.current);
   };
 
   const handlePointerUp = (e) => {
@@ -533,60 +723,23 @@ function HexGlobeSelector({
     onToggleApp(appId);
   };
 
-  const zoomPercent = Math.round(zoom * 100);
-  const iconBoxSize = Math.max(28, Math.round(hexW * 0.31));
-  const iconGlyphSize = Math.max(15, Math.round(hexW * 0.16));
-  const logoSize = Math.max(34, Math.round(hexW * 0.39));
-
-  const visibleTiles = [];
-  for (const tile of tiles) {
-    const n = applyMat3(rotMat, tile.node.n);
-    if (n[2] < -0.1) continue;
-
-    const ndotl = clamp(dot(n, LIGHT_DIR), 0, 1);
-    const limbFade = clamp((n[2] + 0.04) / 0.36, 0, 1);
-    const labelFade = clamp((n[2] - 0.12) / 0.34, 0, 1);
-    const shade = 0.48 + ndotl * 0.52;
-
-    const tx = n[0] * sphereRadius;
-    const ty = n[1] * sphereRadius;
-    const tz = n[2] * sphereRadius;
-
-    const rawU = [1 - n[0] * n[0], -n[0] * n[1], -n[0] * n[2]];
-    const uLen = Math.hypot(rawU[0], rawU[1], rawU[2]);
-    const u =
-      uLen > 1e-4 ? [rawU[0] / uLen, rawU[1] / uLen, rawU[2] / uLen] : [1, 0, 0];
-    const v = normalize(cross(n, u));
-
-    const proj = perspectivePx / Math.max(120, perspectivePx - tz);
-    const screenX = tx * proj;
-    const screenY = ty * proj;
-
-    visibleTiles.push({
-      tile,
-      n,
-      u,
-      v,
-      tx,
-      ty,
-      tz,
-      screenX,
-      screenY,
-      limbFade,
-      labelFade,
-      shade,
-    });
-  }
+  const panelGlassClass = isMobile
+    ? 'border border-white/20 bg-slate-950/68 shadow-lg'
+    : 'border border-white/20 bg-slate-950/38 backdrop-blur-xl shadow-lg';
 
   return (
     <div
       className={`fixed inset-0 z-50 overflow-hidden bg-[#10202e] text-slate-100 select-none transition-all duration-700 ease-out ${
         hidden
-          ? 'opacity-0 scale-105 blur-md pointer-events-none'
-          : 'opacity-100 scale-100 blur-0'
+          ? isLowPower
+            ? 'opacity-0 scale-105 pointer-events-none'
+            : 'opacity-0 scale-105 blur-md pointer-events-none'
+          : isLowPower
+            ? 'opacity-100 scale-100'
+            : 'opacity-100 scale-100 blur-0'
       }`}
     >
-      {/* Плавное 2-слойное слайд-шоу пейзажей: нижний кадр + плавно проявляющийся верхний */}
+      {/* Плавное 2-слойное слайд-шоу пейзажей */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
         {baseSlideSrc ? (
           <>
@@ -606,10 +759,17 @@ function HexGlobeSelector({
                   backgroundSize: 'cover',
                   backgroundPosition: 'center',
                   opacity: topVisible ? 1 : 0,
-                  transform: topVisible ? 'scale(1.03)' : 'scale(1.0)',
-                  transitionProperty: 'opacity, transform',
-                  transitionDuration: '2200ms, 6500ms',
-                  transitionTimingFunction: 'ease-in-out, ease-out',
+                  // На мобильных анимируем только opacity (без масштабирования большого фона)
+                  transform: isMobile
+                    ? undefined
+                    : topVisible
+                      ? 'scale(1.03)'
+                      : 'scale(1.0)',
+                  transitionProperty: isMobile ? 'opacity' : 'opacity, transform',
+                  transitionDuration: isMobile ? '1800ms' : '2200ms, 6500ms',
+                  transitionTimingFunction: isMobile
+                    ? 'ease-in-out'
+                    : 'ease-in-out, ease-out',
                 }}
               />
             )}
@@ -640,7 +800,7 @@ function HexGlobeSelector({
         className={`absolute inset-0 flex items-center justify-center cursor-grab active:cursor-grabbing touch-none overflow-hidden transition-all duration-[950ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
           arrived ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-24 scale-[0.93] opacity-0'
         }`}
-        style={{ perspective: `${perspectivePx.toFixed(0)}px` }}
+        style={{ perspective: `${initialGeo.perspectivePx.toFixed(0)}px` }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -662,62 +822,66 @@ function HexGlobeSelector({
             transformStyle: 'preserve-3d',
           }}
         >
-          {/* Лёгкий светлый стеклянный ореол */}
+          {/* Лёгкий светлый стеклянный ореол (без blur() на мобильных/слабых GPU) */}
           <div
+            ref={haloRef}
             className="pointer-events-none absolute left-0 top-0 rounded-full"
             style={{
-              width: coreDiameter * 1.12,
-              height: coreDiameter * 1.12,
+              width: initialGeo.coreDiameter * 1.12,
+              height: initialGeo.coreDiameter * 1.12,
               transform: 'translate(-50%, -50%) translateZ(-2px)',
               background:
                 'radial-gradient(circle, rgba(224, 242, 254, 0.18) 46%, rgba(186, 230, 253, 0.06) 66%, transparent 74%)',
-              filter: 'blur(12px)',
+              filter: isLowPower ? undefined : 'blur(12px)',
             }}
             aria-hidden="true"
           />
 
-          {/* Стеклянно-прозрачное ядро сферы (без тяжёлого backdrop-filter на GPU) */}
+          {/* Стеклянно-прозрачное ядро сферы */}
           <div
+            ref={coreRef}
             className="pointer-events-none absolute left-0 top-0 rounded-full"
             style={{
-              width: coreDiameter,
-              height: coreDiameter,
+              width: initialGeo.coreDiameter,
+              height: initialGeo.coreDiameter,
               transform: 'translate(-50%, -50%) translateZ(0px)',
               background:
                 'radial-gradient(circle at 30% 24%, rgba(255, 255, 255, 0.22) 0%, rgba(186, 230, 253, 0.12) 26%, rgba(15, 29, 46, 0.34) 62%, rgba(7, 15, 27, 0.56) 100%)',
-              boxShadow:
-                'inset 0 1px 28px rgba(255, 255, 255, 0.24), inset -28px -36px 68px rgba(4, 10, 20, 0.36), 0 24px 64px -20px rgba(0, 0, 0, 0.4)',
+              boxShadow: isLowPower
+                ? 'inset 0 1px 18px rgba(255, 255, 255, 0.2), 0 16px 36px -16px rgba(0, 0, 0, 0.4)'
+                : 'inset 0 1px 28px rgba(255, 255, 255, 0.24), inset -28px -36px 68px rgba(4, 10, 20, 0.36), 0 24px 64px -20px rgba(0, 0, 0, 0.4)',
               border: '1px solid rgba(255, 255, 255, 0.28)',
             }}
             aria-hidden="true"
           />
 
-          {/* Стеклянные 3D-оболочки правильных шестиугольников */}
-          {visibleTiles.map(({ tile, n, u, v, tx, ty, tz, limbFade, shade }) => {
-            const shellMatrix = `matrix3d(${u[0].toFixed(4)},${u[1].toFixed(4)},${u[2].toFixed(4)},0,${v[0].toFixed(4)},${v[1].toFixed(4)},${v[2].toFixed(4)},0,${n[0].toFixed(4)},${n[1].toFixed(4)},${n[2].toFixed(4)},0,${tx.toFixed(1)},${ty.toFixed(1)},${tz.toFixed(1)},1)`;
+          {/* Стеклянные 3D-оболочки правильных шестиугольников (управляются через refs) */}
+          {tiles.map((tile) => {
+            const setShellRef = (node) => {
+              if (node) shellRefs.current.set(tile.key, node);
+              else shellRefs.current.delete(tile.key);
+            };
 
-            const shellStyle = {
-              width: hexW,
-              height: hexH,
+            const baseShellStyle = {
+              width: initialGeo.hexW,
+              height: initialGeo.hexH,
               left: 0,
               top: 0,
-              transform: `${shellMatrix} translate(-50%, -50%)`,
               transformOrigin: '0 0',
               backfaceVisibility: 'hidden',
               WebkitBackfaceVisibility: 'hidden',
-              zIndex: Math.round((n[2] + 1) * 50),
+              willChange: 'transform, opacity',
+              visibility: 'hidden',
+              opacity: 0,
             };
 
             if (tile.kind === 'brand') {
               return (
                 <div
                   key={tile.key}
+                  ref={setShellRef}
                   className="pointer-events-none absolute"
-                  style={{
-                    ...shellStyle,
-                    opacity: limbFade,
-                    filter: `brightness(${(0.84 + shade * 0.24).toFixed(2)})`,
-                  }}
+                  style={baseShellStyle}
                 >
                   <div
                     className="relative h-full w-full"
@@ -742,17 +906,14 @@ function HexGlobeSelector({
 
             if (tile.kind === 'widget') {
               const { app } = tile;
-              const isEnabled = selectedApps.includes(app.id);
+              const isEnabled = selectedSet.has(app.id);
 
               return (
                 <div
                   key={tile.key}
+                  ref={setShellRef}
                   className="absolute"
-                  style={{
-                    ...shellStyle,
-                    opacity: limbFade * (isEnabled ? 0.98 : 0.9),
-                    filter: `brightness(${(isEnabled ? 0.9 + shade * 0.18 : 0.75 + shade * 0.3).toFixed(2)})`,
-                  }}
+                  style={baseShellStyle}
                 >
                   <button
                     type="button"
@@ -786,12 +947,9 @@ function HexGlobeSelector({
             return (
               <div
                 key={tile.key}
+                ref={setShellRef}
                 className="pointer-events-none absolute"
-                style={{
-                  ...shellStyle,
-                  opacity: limbFade * 0.78,
-                  filter: `brightness(${(0.72 + shade * 0.3).toFixed(2)})`,
-                }}
+                style={baseShellStyle}
               >
                 <div
                   className="relative h-full w-full"
@@ -821,30 +979,37 @@ function HexGlobeSelector({
           className="pointer-events-none absolute inset-0 overflow-hidden"
           style={{ zIndex: 10 }}
         >
-          {visibleTiles.map(({ tile, n, screenX, screenY, labelFade }) => {
-            if (labelFade <= 0.02) return null;
+          {tiles.map((tile) => {
+            const setLabelRef = (node) => {
+              if (node) labelRefs.current.set(tile.key, node);
+              else labelRefs.current.delete(tile.key);
+            };
 
-            const labelScale = clamp(0.7 + Math.max(0, n[2]) * 0.3, 0.7, 1);
-            const labelStyle = {
-              width: hexW * 0.86,
+            const baseLabelStyle = {
+              width: initialGeo.hexW * 0.86,
               left: '50%',
               top: '50%',
-              transform: `translate(${screenX.toFixed(1)}px, ${screenY.toFixed(1)}px) translate(-50%, -50%) scale(${labelScale.toFixed(3)})`,
-              opacity: labelFade,
-              zIndex: Math.round((n[2] + 1) * 50),
+              willChange: 'transform, opacity',
+              visibility: 'hidden',
+              opacity: 0,
             };
 
             if (tile.kind === 'brand') {
               return (
                 <div
                   key={`label-${tile.key}`}
+                  ref={setLabelRef}
                   className="pointer-events-none absolute flex flex-col items-center justify-center gap-1"
-                  style={labelStyle}
+                  style={baseLabelStyle}
                 >
-                  <NexusLogo size={logoSize} animated={animated} />
+                  <NexusLogo
+                    size={logoSize}
+                    animated={effectiveAnimated}
+                    lowPower={isLowPower}
+                  />
                   <span
                     className="font-bold tracking-[0.26em] text-white drop-shadow"
-                    style={{ fontSize: `${Math.max(9, Math.round(hexW * 0.068))}px` }}
+                    style={{ fontSize: `${Math.max(9, Math.round(initialGeo.hexW * 0.068))}px` }}
                   >
                     NEXUS
                   </span>
@@ -855,13 +1020,14 @@ function HexGlobeSelector({
             if (tile.kind === 'widget') {
               const { app } = tile;
               const Icon = app.icon;
-              const isEnabled = selectedApps.includes(app.id);
+              const isEnabled = selectedSet.has(app.id);
 
               return (
                 <div
                   key={`label-${tile.key}`}
+                  ref={setLabelRef}
                   className="pointer-events-none absolute flex flex-col items-center justify-center gap-1.5 text-center"
-                  style={labelStyle}
+                  style={baseLabelStyle}
                 >
                   <span
                     className={`flex items-center justify-center rounded-xl ${
@@ -876,14 +1042,14 @@ function HexGlobeSelector({
 
                   <span
                     className="font-semibold leading-tight text-white line-clamp-2 drop-shadow"
-                    style={{ fontSize: `${Math.max(9, Math.round(hexW * 0.068))}px` }}
+                    style={{ fontSize: `${Math.max(9, Math.round(initialGeo.hexW * 0.068))}px` }}
                   >
                     {app.title}
                   </span>
 
                   <span
                     className="flex items-center gap-1 font-medium drop-shadow"
-                    style={{ fontSize: `${Math.max(8, Math.round(hexW * 0.056))}px` }}
+                    style={{ fontSize: `${Math.max(8, Math.round(initialGeo.hexW * 0.056))}px` }}
                   >
                     {isEnabled ? (
                       <>
@@ -905,8 +1071,9 @@ function HexGlobeSelector({
             return (
               <div
                 key={`label-${tile.key}`}
+                ref={setLabelRef}
                 className="pointer-events-none absolute flex flex-col items-center justify-center gap-1 px-2 text-center"
-                style={{ ...labelStyle, opacity: labelFade * 0.78 }}
+                style={baseLabelStyle}
               >
                 <FillerIcon
                   className="text-white/75 drop-shadow"
@@ -914,7 +1081,7 @@ function HexGlobeSelector({
                 />
                 <span
                   className="font-medium leading-tight text-white/85 line-clamp-1 drop-shadow"
-                  style={{ fontSize: `${Math.max(8, Math.round(hexW * 0.062))}px` }}
+                  style={{ fontSize: `${Math.max(8, Math.round(initialGeo.hexW * 0.062))}px` }}
                 >
                   {filler.title}
                 </span>
@@ -922,7 +1089,7 @@ function HexGlobeSelector({
                   className={`font-medium drop-shadow ${
                     isInHub ? 'text-sky-200/80' : 'text-slate-200/65'
                   }`}
-                  style={{ fontSize: `${Math.max(7, Math.round(hexW * 0.05))}px` }}
+                  style={{ fontSize: `${Math.max(7, Math.round(initialGeo.hexW * 0.05))}px` }}
                 >
                   {filler.badge}
                 </span>
@@ -934,7 +1101,7 @@ function HexGlobeSelector({
 
       {/* Верхняя стеклянная панель: название и масштаб */}
       <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-wrap items-center justify-between gap-2.5 px-4 pt-4 sm:px-7 sm:pt-5">
-        <div className="pointer-events-auto rounded-2xl border border-white/20 bg-slate-950/38 px-3.5 py-2 backdrop-blur-xl shadow-lg">
+        <div className={`pointer-events-auto rounded-2xl px-3.5 py-2 ${panelGlassClass}`}>
           <div className="text-sm sm:text-base font-bold tracking-[0.22em] text-white leading-none">
             NEXUS
           </div>
@@ -946,7 +1113,7 @@ function HexGlobeSelector({
         <div className="pointer-events-auto flex items-center gap-2">
           {/* Индикаторы слайд-шоу пейзажей */}
           {SLIDESHOW_IMAGES.length > 1 && (
-            <div className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-slate-950/38 px-2.5 py-2 backdrop-blur-xl">
+            <div className={`hidden sm:inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 ${panelGlassClass}`}>
               {SLIDESHOW_IMAGES.map((_, idx) => (
                 <button
                   key={idx}
@@ -964,7 +1131,7 @@ function HexGlobeSelector({
             </div>
           )}
 
-          <div className="inline-flex items-center rounded-xl border border-white/20 bg-slate-950/38 p-1 backdrop-blur-xl shadow-lg">
+          <div className={`inline-flex items-center rounded-xl p-1 ${panelGlassClass}`}>
             <button
               type="button"
               onClick={() => adjustZoom(targetZoomRef.current - 0.14)}
@@ -976,7 +1143,7 @@ function HexGlobeSelector({
             </button>
             <button
               type="button"
-              onClick={() => adjustZoom(zoom > 0.8 ? MIN_ZOOM : DEFAULT_ZOOM)}
+              onClick={() => adjustZoom(zoomRef.current > 0.8 ? MIN_ZOOM : DEFAULT_ZOOM)}
               title="Переключить масштаб"
               className="min-w-12 rounded-lg px-2 py-1 font-mono text-[11px] font-medium text-white transition hover:bg-white/15"
             >
@@ -997,7 +1164,13 @@ function HexGlobeSelector({
 
       {/* Нижняя стеклянная панель: без тарифов и лимитов */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 mx-auto w-full max-w-xl px-4 pb-4 sm:pb-6">
-        <div className="pointer-events-auto flex flex-col sm:flex-row items-center justify-between gap-3 rounded-2xl border border-white/22 bg-slate-950/42 px-4 py-3 shadow-2xl backdrop-blur-xl">
+        <div
+          className={`pointer-events-auto flex flex-col sm:flex-row items-center justify-between gap-3 rounded-2xl px-4 py-3 shadow-2xl ${
+            isMobile
+              ? 'border border-white/22 bg-slate-950/72'
+              : 'border border-white/22 bg-slate-950/42 backdrop-blur-xl'
+          }`}
+        >
           <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-start">
             <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.1] px-3 py-1.5 font-mono text-sm font-bold text-white">
               <Sparkles className="w-3.5 h-3.5 text-sky-200" />

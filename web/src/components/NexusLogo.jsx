@@ -7,6 +7,7 @@ const DIAMOND_PATH =
 export default function NexusLogo({
   size = 36,
   animated = true,
+  lowPower = false,
   className = '',
 }) {
   const uid = useId().replace(/:/g, '');
@@ -41,13 +42,15 @@ export default function NexusLogo({
             <stop offset="100%" stopColor="rgba(15, 23, 42, 0.72)" />
           </linearGradient>
 
-          <filter id={glowId} x="-35%" y="-35%" width="170%" height="170%">
-            <feGaussianBlur stdDeviation="2.1" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
+          {!lowPower && (
+            <filter id={glowId} x="-35%" y="-35%" width="170%" height="170%">
+              <feGaussianBlur stdDeviation="2.1" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          )}
         </defs>
 
         {/* Подложка и тонкая фоновая рамка ромба */}
@@ -68,8 +71,8 @@ export default function NexusLogo({
           strokeWidth="3.6"
           strokeLinecap="round"
           strokeDasharray="24 76"
-          opacity="0.34"
-          filter={`url(#${glowId})`}
+          opacity={lowPower ? '0.26' : '0.34'}
+          filter={lowPower ? undefined : `url(#${glowId})`}
           className={animated ? 'nexus-logo-wave' : 'nexus-logo-wave-static'}
         />
 
@@ -82,9 +85,13 @@ export default function NexusLogo({
           strokeWidth="2.1"
           strokeLinecap="round"
           strokeDasharray="22 78"
-          style={{
-            filter: `url(#${glowId}) drop-shadow(0 0 4px rgba(56, 189, 248, 0.65))`,
-          }}
+          style={
+            lowPower
+              ? undefined
+              : {
+                  filter: `url(#${glowId}) drop-shadow(0 0 4px rgba(56, 189, 248, 0.65))`,
+                }
+          }
           className={animated ? 'nexus-logo-wave' : 'nexus-logo-wave-static'}
         />
 
@@ -96,9 +103,13 @@ export default function NexusLogo({
           strokeWidth="3.4"
           strokeLinecap="round"
           strokeLinejoin="round"
-          style={{
-            filter: 'drop-shadow(0 0 3px rgba(125, 211, 252, 0.55))',
-          }}
+          style={
+            lowPower
+              ? undefined
+              : {
+                  filter: 'drop-shadow(0 0 3px rgba(125, 211, 252, 0.55))',
+                }
+          }
         />
       </svg>
     </span>
