@@ -20,6 +20,12 @@ import {
   saveLocalAmbientState,
   saveUserTracksMeta,
 } from '../config/ambientTracks';
+import {
+  STORAGE_KEYS,
+  isCloudReadyForUser,
+  readScopedJson,
+  writeScopedJson,
+} from '../lib/scopedStorage';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 const AudioHubContext = createContext(null);
@@ -58,6 +64,7 @@ export function AudioHubProvider({ children }) {
   const activeSourceRef = useRef(null);
   const pendingTrackIdRef = useRef(null);
   const ambientTrackIdRef = useRef(ambientTrackId);
+  const userIdRef = useRef(null);
   const tracksRef = useRef(tracks);
 
   useEffect(() => {
@@ -146,7 +153,9 @@ export function AudioHubProvider({ children }) {
       try {
         const { data: sessionData } = await supabase.auth.getSession();
         const userId = sessionData?.session?.user?.id || null;
-        if (cancelled || !userId) return;
+        if (cancelled) return;
+        userIdRef.current = userId;
+        if (!userId) return;
 
         const { data } = await supabase
           .from('workspace_settings')
@@ -173,8 +182,48 @@ export function AudioHubProvider({ children }) {
     }
 
     loadRemotePrefs();
+
+    const onCloudSynced = (e) => {
+      const uid = e?.detail?.userId || null;
+      userIdRef.current = uid;
+      const remote = e?.detail?.ambientState;
+      if (!remote || typeof remote !== 'object') return;
+      if (Number.isFinite(Number(remote.volume))) {
+        const v = Math.max(0, Math.min(1, Number(remote.volume)));
+        setVolumeState(v);
+        targetVolRef.current = v;
+        if (isPlayingRef.current && !fadeRafRef.current && audioRef.current) {
+          audioRef.current.volume = v;
+        }
+      }
+      if (typeof remote.autoFade === 'boolean') {
+        setAutoFadeState(remote.autoFade);
+        autoFadeRef.current = remote.autoFade;
+      }
+    };
+
+    const onAuthChanged = (e) => {
+      const uid = e?.detail?.userId || null;
+      userIdRef.current = uid;
+      if (!uid) {
+        const guest = readScopedJson(STORAGE_KEYS.ambientState, null);
+        const v = Number.isFinite(Number(guest?.volume))
+          ? Math.max(0, Math.min(1, Number(guest.volume)))
+          : 0.45;
+        const af = typeof guest?.autoFade === 'boolean' ? guest.autoFade : true;
+        setVolumeState(v);
+        targetVolRef.current = v;
+        setAutoFadeState(af);
+        autoFadeRef.current = af;
+      }
+    };
+
+    window.addEventListener('nexus:cloud-synced', onCloudSynced);
+    window.addEventListener('nexus:auth-changed', onAuthChanged);
     return () => {
       cancelled = true;
+      window.removeEventListener('nexus:cloud-synced', onCloudSynced);
+      window.removeEventListener('nexus:auth-changed', onAuthChanged);
     };
   }, []);
 
@@ -188,7 +237,13 @@ export function AudioHubProvider({ children }) {
       autoFade: patch.autoFade !== undefined ? patch.autoFade : autoFadeRef.current,
     };
 
-    saveLocalAmbientState(payload);
+    const activeUserId = userIdRef.current;
+    if (activeUserId) {
+      writeScopedJson(STORAGE_KEYS.ambientState, payload, activeUserId);
+    } else {
+      saveLocalAmbientState(payload);
+    }
+
     window.dispatchEvent(
       new CustomEvent('nexus:ambient-state-saved', {
         detail: {
@@ -199,21 +254,27 @@ export function AudioHubProvider({ children }) {
       }),
     );
 
-    if (!isSupabaseConfigured || !supabase) return;
+    // Не перезаписываем облачную строку до завершения первичной загрузки облака
+    if (
+      !isSupabaseConfigured ||
+      !supabase ||
+      !activeUserId ||
+      !isCloudReadyForUser(activeUserId)
+    ) {
+      return;
+    }
 
     try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const userId = sessionData?.session?.user?.id || null;
-      if (!userId) return;
-
       const { data: existing } = await supabase
         .from('workspace_settings')
-        .select('ui_config, selected_apps, widget_order')
-        .eq('user_id', userId)
+        .select('ui_config')
+        .eq('user_id', activeUserId)
         .maybeSingle();
 
+      if (!existing) return;
+
       const mergedUiConfig = {
-        ...(existing?.ui_config && typeof existing.ui_config === 'object'
+        ...(existing.ui_config && typeof existing.ui_config === 'object'
           ? existing.ui_config
           : {}),
         ambient_state: {
@@ -222,21 +283,13 @@ export function AudioHubProvider({ children }) {
         },
       };
 
-      await supabase.from('workspace_settings').upsert(
-        {
-          workspace_key: `user:${userId}`,
-          user_id: userId,
-          selected_apps: Array.isArray(existing?.selected_apps)
-            ? existing.selected_apps
-            : [],
-          widget_order: Array.isArray(existing?.widget_order)
-            ? existing.widget_order
-            : [],
+      await supabase
+        .from('workspace_settings')
+        .update({
           ui_config: mergedUiConfig,
           updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'workspace_key' },
-      );
+        })
+        .eq('user_id', activeUserId);
     } catch {
       // Non-critical remote prefs sync error
     }

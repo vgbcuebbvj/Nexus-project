@@ -34,6 +34,8 @@ import {
   X,
 } from 'lucide-react';
 import AmbientMenuButton from './components/AmbientMenuButton';
+import AuthButton from './components/AuthButton';
+import AuthModal from './components/AuthModal';
 import HexGlobeSelector from './components/HexGlobeSelector';
 import NexusLogo from './components/NexusLogo';
 import SettingsDrawer from './components/SettingsDrawer';
@@ -55,13 +57,48 @@ import {
   loadNexusSettings,
   saveNexusSettings,
 } from './config/landscapes';
+import { useAuth } from './context/AuthContext';
 import { useWeather } from './hooks/useWeather';
+import {
+  STORAGE_KEYS,
+  hasUserMigrated,
+  isCloudReadyForUser,
+  markUserMigrated,
+  readScopedJson,
+  setCloudReadyUser,
+  writeScopedJson,
+} from './lib/scopedStorage';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { APP_CATALOG, WIDGET_REGISTRY, getDefaultWidgetLayout } from './widgets';
 
-const WORKSPACE_KEY = 'default';
-const STORAGE_APPS_KEY = 'dashboard_hub_selected_apps';
-const STORAGE_NOTES_KEY = 'dashboard_hub_notes';
+const MAP_STORAGE_KEY = STORAGE_KEYS.mapState;
+const AMBIENT_STORAGE_KEY = STORAGE_KEYS.ambientState;
+const STORAGE_APPS_KEY = STORAGE_KEYS.selectedApps;
+const STORAGE_NOTES_KEY = STORAGE_KEYS.notes;
+const ONBOARDING_DONE_KEY = 'nexus_onboarding_done_v1';
+
+function loadOnboardingDone() {
+  try {
+    return localStorage.getItem(ONBOARDING_DONE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveOnboardingDone() {
+  try {
+    localStorage.setItem(ONBOARDING_DONE_KEY, '1');
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function createNoteId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `note-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
 
 // Жёстко удерживает перетаскиваемую карточку в пределах видимого окна
 function restrictToWindow({ transform, draggingNodeRect, windowRect }) {
@@ -116,41 +153,23 @@ function sanitizeSelectedApps(raw) {
   return raw.filter((id) => VALID_APP_IDS.has(id));
 }
 
-function loadCachedApps() {
-  try {
-    const raw = localStorage.getItem(STORAGE_APPS_KEY);
-    if (!raw) return DEFAULT_SELECTED_APPS;
-    return sanitizeSelectedApps(JSON.parse(raw));
-  } catch {
-    return DEFAULT_SELECTED_APPS;
-  }
+function loadCachedApps(userId = null) {
+  const parsed = readScopedJson(STORAGE_APPS_KEY, userId);
+  if (!Array.isArray(parsed)) return DEFAULT_SELECTED_APPS;
+  return sanitizeSelectedApps(parsed);
 }
 
-function saveCachedApps(apps) {
-  try {
-    localStorage.setItem(STORAGE_APPS_KEY, JSON.stringify(apps));
-  } catch {
-    // Ignore storage quota errors
-  }
+function saveCachedApps(apps, userId = null) {
+  writeScopedJson(STORAGE_APPS_KEY, apps, userId);
 }
 
-function loadCachedNotes() {
-  try {
-    const raw = localStorage.getItem(STORAGE_NOTES_KEY);
-    if (!raw) return DEFAULT_NOTES;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : DEFAULT_NOTES;
-  } catch {
-    return DEFAULT_NOTES;
-  }
+function loadCachedNotes(userId = null) {
+  const parsed = readScopedJson(STORAGE_NOTES_KEY, userId);
+  return Array.isArray(parsed) ? parsed : DEFAULT_NOTES;
 }
 
-function saveCachedNotes(notes) {
-  try {
-    localStorage.setItem(STORAGE_NOTES_KEY, JSON.stringify(notes));
-  } catch {
-    // Ignore storage quota errors
-  }
+function saveCachedNotes(notes, userId = null) {
+  writeScopedJson(STORAGE_NOTES_KEY, notes, userId);
 }
 
 function formatClock(date) {
@@ -449,8 +468,11 @@ function NotesDrawer({
 
 export default function App() {
   const [settings, setSettings] = useState(loadNexusSettings);
+  const [guestOnboardingDone, setGuestOnboardingDone] = useState(loadOnboardingDone);
   // open | exiting | closed (после входа на главную страницу сфера закрыта и не редактируется)
-  const [globePhase, setGlobePhase] = useState('open');
+  const [globePhase, setGlobePhase] = useState(() =>
+    loadOnboardingDone() ? 'closed' : 'open',
+  );
   const globeTimerRef = useRef(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
@@ -467,11 +489,33 @@ export default function App() {
   const [presetNotice, setPresetNotice] = useState('');
   const [savingPreset, setSavingPreset] = useState(false);
   const [presetNameDraft, setPresetNameDraft] = useState('');
-  const [authUserId, setAuthUserId] = useState(null);
+  const { userId: authUserId, authLoading, updateSyncMeta } = useAuth();
   const [notes, setNotes] = useState(loadCachedNotes);
   const [syncStatus, setSyncStatus] = useState('local'); // supabase | local
   const [syncError, setSyncError] = useState('');
   const [isSyncing, setIsSyncing] = useState(false);
+
+  const selectedAppsRef = useRef(selectedApps);
+  const widgetOrderRef = useRef(widgetOrder);
+  const widgetLayoutsRef = useRef(widgetLayouts);
+  const customPresetsRef = useRef(customPresets);
+  const notesRef = useRef(notes);
+
+  useEffect(() => {
+    selectedAppsRef.current = selectedApps;
+  }, [selectedApps]);
+  useEffect(() => {
+    widgetOrderRef.current = widgetOrder;
+  }, [widgetOrder]);
+  useEffect(() => {
+    widgetLayoutsRef.current = widgetLayouts;
+  }, [widgetLayouts]);
+  useEffect(() => {
+    customPresetsRef.current = customPresets;
+  }, [customPresets]);
+  useEffect(() => {
+    notesRef.current = notes;
+  }, [notes]);
 
   const gridRef = useRef(null);
   const extraUiConfigRef = useRef({});
@@ -552,162 +596,288 @@ export default function App() {
     return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
   }, []);
 
-  // Первоначальная синхронизация с Supabase (с изоляцией по user_id для авторизованных)
+  const syncInFlightRef = useRef(false);
+  const updateSyncMetaRef = useRef(updateSyncMeta);
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) return;
+    updateSyncMetaRef.current = updateSyncMeta;
+  }, [updateSyncMeta]);
 
-    let cancelled = false;
+  // Синхронизация с Supabase только для авторизованных пользователей:
+  // - при первом входе (нет облачной строки workspace_settings) переносим все локальные данные в облако;
+  // - при повторном входе или входе с другого устройства загружаем облачные данные в интерфейс и localStorage.
+  const syncFromSupabase = useCallback(
+    async ({ allowFirstUpload = true } = {}) => {
+      if (!isSupabaseConfigured || !supabase || !authUserId) {
+        // Гостевой режим: восстанавливаем гостевые данные из отдельных ключей localStorage
+        setCloudReadyUser(null);
+        extraUiConfigRef.current = {};
+        setSelectedApps(loadCachedApps(null));
+        setWidgetOrder(loadWidgetOrder());
+        setWidgetLayouts(loadWidgetLayouts());
+        setCustomPresets(loadCustomPresets());
+        setNotes(loadCachedNotes(null));
+        setSyncStatus('local');
+        setSyncError('');
+        updateSyncMetaRef.current({ status: 'local', error: '' });
+        return;
+      }
 
-    async function loadInitialData() {
+      if (syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
+
+      const workspaceKey = `user:${authUserId}`;
+      setIsSyncing(true);
+      updateSyncMetaRef.current({ status: 'syncing', error: '' });
+
       try {
-        const { data: sessionData } = await supabase.auth.getSession();
-        const userId = sessionData?.session?.user?.id || null;
-        if (!cancelled) setAuthUserId(userId);
-
-        const settingsQuery = supabase
-          .from('workspace_settings')
-          .select('selected_apps, widget_order, ui_config');
-
+        // 1. Сначала всегда загружаем облачные настройки и заметки по user_id
         const [settingsRes, notesRes] = await Promise.all([
-          userId
-            ? settingsQuery.eq('user_id', userId).maybeSingle()
-            : settingsQuery.eq('workspace_key', WORKSPACE_KEY).maybeSingle(),
+          supabase
+            .from('workspace_settings')
+            .select('selected_apps, widget_order, ui_config')
+            .eq('user_id', authUserId)
+            .maybeSingle(),
           supabase
             .from('workspace_notes')
-            .select('id, workspace_key, text, done, created_at')
-            .eq('workspace_key', WORKSPACE_KEY)
+            .select('id, workspace_key, user_id, text, done, created_at')
+            .eq('user_id', authUserId)
             .order('created_at', { ascending: false }),
         ]);
 
-        if (cancelled) return;
         if (settingsRes.error) throw settingsRes.error;
         if (notesRes.error) throw notesRes.error;
 
-        if (settingsRes.data) {
-          if (settingsRes.data.ui_config && typeof settingsRes.data.ui_config === 'object') {
-            extraUiConfigRef.current = {
-              ...extraUiConfigRef.current,
-              ...settingsRes.data.ui_config,
-            };
+        const remoteSettings = settingsRes.data || null;
+        const remoteNotes = Array.isArray(notesRes.data) ? notesRes.data : [];
+        const hasCloudData = Boolean(remoteSettings) || remoteNotes.length > 0;
+        const alreadyMigrated = hasUserMigrated(authUserId);
+
+        let mapStateForWidgets = null;
+        let ambientStateForWidgets = null;
+
+        // 2. Миграцию localStorage -> Supabase делаем ТОЛЬКО если:
+        //    - в облаке ещё нет ни настроек, ни заметок
+        //    - флаг миграции для ЭТОГО user_id ещё не выставлен
+        if (!hasCloudData && !alreadyMigrated && allowFirstUpload) {
+          // Читаем строго ГОСТЕВЫЕ ключи (никогда — кэш другого аккаунта)
+          const guestApps = loadCachedApps(null);
+          const guestOrder = loadWidgetOrder().filter((id) => VALID_APP_IDS.has(id));
+          const guestPresets = loadCustomPresets();
+          const guestLayouts = loadWidgetLayouts();
+          const guestNotes = loadCachedNotes(null);
+          const guestMapState = readScopedJson(MAP_STORAGE_KEY, null);
+          const guestAmbientRaw = readScopedJson(AMBIENT_STORAGE_KEY, null);
+          const guestAmbientPrefs =
+            guestAmbientRaw && typeof guestAmbientRaw === 'object'
+              ? {
+                  volume: Number.isFinite(Number(guestAmbientRaw.volume))
+                    ? Math.max(0, Math.min(1, Number(guestAmbientRaw.volume)))
+                    : 0.45,
+                  autoFade:
+                    typeof guestAmbientRaw.autoFade === 'boolean'
+                      ? guestAmbientRaw.autoFade
+                      : true,
+                }
+              : { volume: 0.45, autoFade: true };
+
+          const nextUiConfig = {
+            custom_presets: guestPresets,
+            layouts: serializeLayouts(
+              guestOrder.length > 0 ? guestOrder : guestApps,
+              guestLayouts,
+              getDefaultWidgetLayout,
+            ),
+            ...(guestMapState ? { map_state: guestMapState } : {}),
+            ambient_state: guestAmbientPrefs,
+          };
+
+          const { error: upsertErr } = await supabase
+            .from('workspace_settings')
+            .upsert(
+              {
+                workspace_key: workspaceKey,
+                user_id: authUserId,
+                selected_apps: guestApps,
+                widget_order: guestOrder,
+                ui_config: nextUiConfig,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: 'workspace_key' },
+            );
+
+          if (upsertErr) throw upsertErr;
+
+          extraUiConfigRef.current = nextUiConfig;
+          setSelectedApps(guestApps);
+          saveCachedApps(guestApps, authUserId);
+          setWidgetOrder(guestOrder);
+          writeScopedJson(STORAGE_KEYS.widgetOrder, guestOrder, authUserId);
+          setCustomPresets(guestPresets);
+          writeScopedJson(STORAGE_KEYS.customPresets, guestPresets, authUserId);
+          setWidgetLayouts(guestLayouts);
+          writeScopedJson(STORAGE_KEYS.widgetLayouts, guestLayouts, authUserId);
+
+          if (guestMapState) {
+            mapStateForWidgets = guestMapState;
+            writeScopedJson(MAP_STORAGE_KEY, guestMapState, authUserId);
           }
-          if (Array.isArray(settingsRes.data.selected_apps)) {
-            const sanitized = sanitizeSelectedApps(settingsRes.data.selected_apps);
-            setSelectedApps(sanitized);
-            saveCachedApps(sanitized);
+          ambientStateForWidgets = guestAmbientPrefs;
+          writeScopedJson(
+            AMBIENT_STORAGE_KEY,
+            { ...(guestAmbientRaw || {}), ...guestAmbientPrefs },
+            authUserId,
+          );
+
+          const notesToInsert = guestNotes
+            .filter((n) => typeof n?.text === 'string' && n.text.trim())
+            .map((n) => ({
+              id: createNoteId(),
+              workspace_key: workspaceKey,
+              user_id: authUserId,
+              text: n.text.trim(),
+              done: Boolean(n.done),
+              created_at: n.created_at || new Date().toISOString(),
+            }));
+
+          if (notesToInsert.length > 0) {
+            const { data: insertedNotes, error: insertErr } = await supabase
+              .from('workspace_notes')
+              .insert(notesToInsert)
+              .select('id, workspace_key, user_id, text, done, created_at')
+              .order('created_at', { ascending: false });
+
+            if (insertErr) throw insertErr;
+            if (Array.isArray(insertedNotes)) {
+              setNotes(insertedNotes);
+              saveCachedNotes(insertedNotes, authUserId);
+            }
+          } else {
+            setNotes([]);
+            saveCachedNotes([], authUserId);
           }
-          if (Array.isArray(settingsRes.data.widget_order)) {
-            const cleanOrder = settingsRes.data.widget_order.filter((id) => VALID_APP_IDS.has(id));
-            setWidgetOrder(cleanOrder);
-            saveWidgetOrder(cleanOrder);
+
+          markUserMigrated(authUserId);
+        } else {
+          // 3. Приоритет облака (повторный вход / второе устройство / очищенный браузер)
+          if (remoteSettings) {
+            const remoteUiConfig =
+              remoteSettings.ui_config && typeof remoteSettings.ui_config === 'object'
+                ? remoteSettings.ui_config
+                : {};
+            extraUiConfigRef.current = { ...remoteUiConfig };
+
+            if (Array.isArray(remoteSettings.selected_apps)) {
+              const sanitized = sanitizeSelectedApps(remoteSettings.selected_apps);
+              setSelectedApps(sanitized);
+              saveCachedApps(sanitized, authUserId);
+            }
+            if (Array.isArray(remoteSettings.widget_order)) {
+              const cleanOrder = remoteSettings.widget_order.filter((id) =>
+                VALID_APP_IDS.has(id),
+              );
+              setWidgetOrder(cleanOrder);
+              writeScopedJson(STORAGE_KEYS.widgetOrder, cleanOrder, authUserId);
+            }
+            if (Array.isArray(remoteUiConfig.custom_presets)) {
+              setCustomPresets(remoteUiConfig.custom_presets);
+              writeScopedJson(
+                STORAGE_KEYS.customPresets,
+                remoteUiConfig.custom_presets,
+                authUserId,
+              );
+            }
+            if (remoteUiConfig.layouts) {
+              const cleanLayouts = sanitizeLayoutsMap(remoteUiConfig.layouts);
+              setWidgetLayouts(cleanLayouts);
+              writeScopedJson(STORAGE_KEYS.widgetLayouts, cleanLayouts, authUserId);
+            }
+            if (remoteUiConfig.map_state && typeof remoteUiConfig.map_state === 'object') {
+              mapStateForWidgets = remoteUiConfig.map_state;
+              writeScopedJson(MAP_STORAGE_KEY, remoteUiConfig.map_state, authUserId);
+            }
+            if (
+              remoteUiConfig.ambient_state &&
+              typeof remoteUiConfig.ambient_state === 'object'
+            ) {
+              ambientStateForWidgets = remoteUiConfig.ambient_state;
+              const prevAmbient = readScopedJson(AMBIENT_STORAGE_KEY, authUserId) || {};
+              writeScopedJson(
+                AMBIENT_STORAGE_KEY,
+                {
+                  ...prevAmbient,
+                  volume: Number.isFinite(Number(remoteUiConfig.ambient_state.volume))
+                    ? Math.max(0, Math.min(1, Number(remoteUiConfig.ambient_state.volume)))
+                    : prevAmbient.volume ?? 0.45,
+                  autoFade:
+                    typeof remoteUiConfig.ambient_state.autoFade === 'boolean'
+                      ? remoteUiConfig.ambient_state.autoFade
+                      : prevAmbient.autoFade ?? true,
+                },
+                authUserId,
+              );
+            }
           }
-          const remotePresets = settingsRes.data.ui_config?.custom_presets;
-          if (Array.isArray(remotePresets)) {
-            setCustomPresets(remotePresets);
-            saveCustomPresets(remotePresets);
-          }
-          const remoteLayouts = settingsRes.data.ui_config?.layouts;
-          if (remoteLayouts) {
-            const cleanLayouts = sanitizeLayoutsMap(remoteLayouts);
-            setWidgetLayouts(cleanLayouts);
-            saveWidgetLayouts(cleanLayouts);
-          }
+
+          setNotes(remoteNotes);
+          saveCachedNotes(remoteNotes, authUserId);
+          markUserMigrated(authUserId);
         }
 
-        if (Array.isArray(notesRes.data)) {
-          setNotes(notesRes.data);
-          saveCachedNotes(notesRes.data);
-        }
+        // Разрешаем виджетам (карты, звук) обновлять ui_config только ПОСЛЕ успешной загрузки облака
+        setCloudReadyUser(authUserId);
 
+        // Уведомляем виджеты карт и звука о свежих облачных данных
+        window.dispatchEvent(
+          new CustomEvent('nexus:cloud-synced', {
+            detail: {
+              userId: authUserId,
+              mapState: mapStateForWidgets,
+              ambientState: ambientStateForWidgets,
+            },
+          }),
+        );
+
+        const syncedAt = new Date().toISOString();
         setSyncStatus('supabase');
         setSyncError('');
+        updateSyncMetaRef.current({ status: 'synced', error: '', lastSyncedAt: syncedAt });
       } catch (err) {
-        if (cancelled) return;
+        // При сетевой ошибке НЕ затираем кэш пустым ответом — сохраняем уже загруженные данные
+        const msg = err?.message || 'Ошибка синхронизации с Supabase';
         setSyncStatus('local');
-        setSyncError(err?.message || 'Ошибка подключения к Supabase');
+        setSyncError(msg);
+        updateSyncMetaRef.current({ status: 'error', error: msg });
+      } finally {
+        syncInFlightRef.current = false;
+        setIsSyncing(false);
       }
-    }
+    },
+    [authUserId],
+  );
 
-    loadInitialData();
+  const syncFromSupabaseRef = useRef(syncFromSupabase);
+  useEffect(() => {
+    syncFromSupabaseRef.current = syncFromSupabase;
+  }, [syncFromSupabase]);
 
-    return () => {
-      cancelled = true;
+  // Автоматическая фоновая синхронизация при входе / выходе (фиксированный массив зависимостей)
+  useEffect(() => {
+    if (authLoading) return undefined;
+
+    const timer = setTimeout(() => {
+      syncFromSupabaseRef.current({ allowFirstUpload: true });
+    }, 0);
+
+    return () => clearTimeout(timer);
+  }, [authUserId, authLoading]);
+
+  // Ручная синхронизация по кнопке «Синхронизировать сейчас» (фиксированный пустой массив зависимостей)
+  useEffect(() => {
+    const onManualSync = () => {
+      syncFromSupabaseRef.current({ allowFirstUpload: true });
     };
-  }, []);
-
-  const syncFromSupabase = useCallback(async () => {
-    if (!isSupabaseConfigured || !supabase) {
-      setSyncStatus('local');
-      setSyncError('');
-      return;
-    }
-
-    setIsSyncing(true);
-    try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const userId = sessionData?.session?.user?.id || null;
-      setAuthUserId(userId);
-
-      const settingsQuery = supabase
-        .from('workspace_settings')
-        .select('selected_apps, widget_order, ui_config');
-
-      const [settingsRes, notesRes] = await Promise.all([
-        userId
-          ? settingsQuery.eq('user_id', userId).maybeSingle()
-          : settingsQuery.eq('workspace_key', WORKSPACE_KEY).maybeSingle(),
-        supabase
-          .from('workspace_notes')
-          .select('id, workspace_key, text, done, created_at')
-          .eq('workspace_key', WORKSPACE_KEY)
-          .order('created_at', { ascending: false }),
-      ]);
-
-      if (settingsRes.error) throw settingsRes.error;
-      if (notesRes.error) throw notesRes.error;
-
-      if (settingsRes.data) {
-        if (settingsRes.data.ui_config && typeof settingsRes.data.ui_config === 'object') {
-          extraUiConfigRef.current = {
-            ...extraUiConfigRef.current,
-            ...settingsRes.data.ui_config,
-          };
-        }
-        if (Array.isArray(settingsRes.data.selected_apps)) {
-          const sanitized = sanitizeSelectedApps(settingsRes.data.selected_apps);
-          setSelectedApps(sanitized);
-          saveCachedApps(sanitized);
-        }
-        if (Array.isArray(settingsRes.data.widget_order)) {
-          const cleanOrder = settingsRes.data.widget_order.filter((id) => VALID_APP_IDS.has(id));
-          setWidgetOrder(cleanOrder);
-          saveWidgetOrder(cleanOrder);
-        }
-        const remotePresets = settingsRes.data.ui_config?.custom_presets;
-        if (Array.isArray(remotePresets)) {
-          setCustomPresets(remotePresets);
-          saveCustomPresets(remotePresets);
-        }
-        const remoteLayouts = settingsRes.data.ui_config?.layouts;
-        if (remoteLayouts) {
-          const cleanLayouts = sanitizeLayoutsMap(remoteLayouts);
-          setWidgetLayouts(cleanLayouts);
-          saveWidgetLayouts(cleanLayouts);
-        }
-      }
-
-      if (Array.isArray(notesRes.data)) {
-        setNotes(notesRes.data);
-        saveCachedNotes(notesRes.data);
-      }
-
-      setSyncStatus('supabase');
-      setSyncError('');
-    } catch (err) {
-      setSyncStatus('local');
-      setSyncError(err?.message || 'Ошибка подключения к Supabase');
-    } finally {
-      setIsSyncing(false);
-    }
+    window.addEventListener('nexus:manual-sync', onManualSync);
+    return () => window.removeEventListener('nexus:manual-sync', onManualSync);
   }, []);
 
   const updateSettings = useCallback((patch) => {
@@ -735,15 +905,27 @@ export default function App() {
       nextLayouts = widgetLayouts,
     }) => {
       setSelectedApps(nextApps);
-      saveCachedApps(nextApps);
       setWidgetOrder(nextOrder);
-      saveWidgetOrder(nextOrder);
       setCustomPresets(nextPresets);
-      saveCustomPresets(nextPresets);
       setWidgetLayouts(nextLayouts);
-      saveWidgetLayouts(nextLayouts);
 
-      if (!isSupabaseConfigured || !supabase) return;
+      if (authUserId) {
+        // Для авторизованного пользователя пишем только в изолированный кэш ::user:${authUserId}
+        saveCachedApps(nextApps, authUserId);
+        writeScopedJson(STORAGE_KEYS.widgetOrder, nextOrder, authUserId);
+        writeScopedJson(STORAGE_KEYS.customPresets, nextPresets, authUserId);
+        writeScopedJson(STORAGE_KEYS.widgetLayouts, nextLayouts, authUserId);
+      } else {
+        saveCachedApps(nextApps, null);
+        saveWidgetOrder(nextOrder);
+        saveCustomPresets(nextPresets);
+        saveWidgetLayouts(nextLayouts);
+      }
+
+      // Не перезаписываем облачную строку до завершения первичной загрузки облака для этого user_id
+      if (!isSupabaseConfigured || !supabase || !authUserId || !isCloudReadyForUser(authUserId)) {
+        return;
+      }
 
       try {
         const serializedLayouts = serializeLayouts(
@@ -753,7 +935,8 @@ export default function App() {
         );
 
         const row = {
-          workspace_key: authUserId ? `user:${authUserId}` : WORKSPACE_KEY,
+          workspace_key: `user:${authUserId}`,
+          user_id: authUserId,
           selected_apps: nextApps,
           widget_order: nextOrder,
           ui_config: {
@@ -762,7 +945,6 @@ export default function App() {
             layouts: serializedLayouts,
           },
           updated_at: new Date().toISOString(),
-          ...(authUserId ? { user_id: authUserId } : {}),
         };
 
         const { error } = await supabase
@@ -771,12 +953,19 @@ export default function App() {
         if (error) throw error;
         setSyncStatus('supabase');
         setSyncError('');
+        updateSyncMeta({
+          status: 'synced',
+          error: '',
+          lastSyncedAt: new Date().toISOString(),
+        });
       } catch (err) {
+        const msg = err?.message || 'Не удалось сохранить настройки в Supabase';
         setSyncStatus('local');
-        setSyncError(err?.message || 'Не удалось сохранить настройки в Supabase');
+        setSyncError(msg);
+        updateSyncMeta({ status: 'error', error: msg });
       }
     },
-    [selectedApps, widgetOrder, customPresets, widgetLayouts, authUserId],
+    [selectedApps, widgetOrder, customPresets, widgetLayouts, authUserId, updateSyncMeta],
   );
 
   const persistSelectedApps = useCallback(
@@ -886,9 +1075,11 @@ export default function App() {
 
   const handleAddNote = async (text) => {
     const tempId = `local-${Date.now()}`;
+    const workspaceKey = authUserId ? `user:${authUserId}` : 'default';
     const optimistic = {
       id: tempId,
-      workspace_key: WORKSPACE_KEY,
+      workspace_key: workspaceKey,
+      ...(authUserId ? { user_id: authUserId } : {}),
       text,
       done: false,
       created_at: new Date().toISOString(),
@@ -896,35 +1087,45 @@ export default function App() {
 
     setNotes((prev) => {
       const next = [optimistic, ...prev];
-      saveCachedNotes(next);
+      saveCachedNotes(next, authUserId);
       return next;
     });
 
-    if (!isSupabaseConfigured || !supabase) return;
+    if (!isSupabaseConfigured || !supabase || !authUserId) return;
 
     try {
+      const newId = createNoteId();
       const { data, error } = await supabase
         .from('workspace_notes')
         .insert({
-          workspace_key: WORKSPACE_KEY,
+          id: newId,
+          workspace_key: workspaceKey,
+          user_id: authUserId,
           text,
           done: false,
         })
-        .select('id, workspace_key, text, done, created_at')
+        .select('id, workspace_key, user_id, text, done, created_at')
         .single();
 
       if (error) throw error;
 
       setNotes((prev) => {
         const next = prev.map((n) => (n.id === tempId ? data : n));
-        saveCachedNotes(next);
+        saveCachedNotes(next, authUserId);
         return next;
       });
       setSyncStatus('supabase');
       setSyncError('');
+      updateSyncMeta({
+        status: 'synced',
+        error: '',
+        lastSyncedAt: new Date().toISOString(),
+      });
     } catch (err) {
+      const msg = err?.message || 'Не удалось добавить заметку в Supabase';
       setSyncStatus('local');
-      setSyncError(err?.message || 'Не удалось добавить заметку в Supabase');
+      setSyncError(msg);
+      updateSyncMeta({ status: 'error', error: msg });
     }
   };
 
@@ -935,18 +1136,25 @@ export default function App() {
 
     setNotes((prev) => {
       const next = prev.map((n) => (n.id === noteId ? { ...n, done: nextDone } : n));
-      saveCachedNotes(next);
+      saveCachedNotes(next, authUserId);
       return next;
     });
 
-    if (!isSupabaseConfigured || !supabase || String(noteId).startsWith('local-')) return;
+    if (
+      !isSupabaseConfigured ||
+      !supabase ||
+      !authUserId ||
+      String(noteId).startsWith('local-')
+    ) {
+      return;
+    }
 
     try {
       const { error } = await supabase
         .from('workspace_notes')
         .update({ done: nextDone })
         .eq('id', noteId)
-        .eq('workspace_key', WORKSPACE_KEY);
+        .eq('user_id', authUserId);
 
       if (error) throw error;
       setSyncStatus('supabase');
@@ -960,18 +1168,25 @@ export default function App() {
   const handleDeleteNote = async (noteId) => {
     setNotes((prev) => {
       const next = prev.filter((n) => n.id !== noteId);
-      saveCachedNotes(next);
+      saveCachedNotes(next, authUserId);
       return next;
     });
 
-    if (!isSupabaseConfigured || !supabase || String(noteId).startsWith('local-')) return;
+    if (
+      !isSupabaseConfigured ||
+      !supabase ||
+      !authUserId ||
+      String(noteId).startsWith('local-')
+    ) {
+      return;
+    }
 
     try {
       const { error } = await supabase
         .from('workspace_notes')
         .delete()
         .eq('id', noteId)
-        .eq('workspace_key', WORKSPACE_KEY);
+        .eq('user_id', authUserId);
 
       if (error) throw error;
       setSyncStatus('supabase');
@@ -1043,6 +1258,8 @@ export default function App() {
   const handleEnterHubFromGlobe = useCallback(() => {
     if (globePhase === 'exiting' || globePhase === 'closed') return;
     if (globeTimerRef.current) clearTimeout(globeTimerRef.current);
+    saveOnboardingDone();
+    setGuestOnboardingDone(true);
     setActiveTab('hub');
     setGlobePhase('exiting');
     globeTimerRef.current = setTimeout(() => {
@@ -1050,9 +1267,15 @@ export default function App() {
     }, 680);
   }, [globePhase]);
 
-  const globeMounted = globePhase !== 'closed';
+  // Сфера показывается ТОЛЬКО неавторизованному гостю, который ещё не прошёл онбординг.
+  // Пока проверяется сессия Supabase (authLoading), сферу не показываем (без «мигания» на F5).
+  const globeMounted =
+    !authLoading &&
+    !authUserId &&
+    (!guestOnboardingDone || globePhase === 'exiting') &&
+    globePhase !== 'closed';
   const globeHidden = globePhase === 'exiting';
-  const hubConcealed = globePhase === 'open';
+  const hubConcealed = authLoading || (globeMounted && globePhase === 'open');
 
   const weatherTooltip = weatherState.error
     ? `Не удалось обновить (${weatherState.error})${weatherState.updatedLabel ? `. Кэш от ${weatherState.updatedLabel}` : ''}`
@@ -1183,6 +1406,8 @@ export default function App() {
             )}
             <span>{isDay ? 'День' : 'Ночь'}</span>
           </button>
+
+          <AuthButton />
 
           <button
             type="button"
@@ -1510,7 +1735,7 @@ export default function App() {
         syncStatus={syncStatus}
         syncError={syncError}
         isSyncing={isSyncing}
-        onRefresh={syncFromSupabase}
+        onRefresh={() => syncFromSupabase({ allowFirstUpload: true })}
       />
 
       {/* Выдвижная панель настроек NEXUS */}
@@ -1521,6 +1746,22 @@ export default function App() {
         onUpdate={updateSettings}
       />
       </div>
+
+      {/* Короткий экран проверки сессии Supabase (без мигания 3D-сферы на F5) */}
+      {authLoading && (
+        <div
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-[#0a1420] text-slate-200"
+          aria-live="polite"
+        >
+          <NexusLogo size={52} animated />
+          <span className="text-xs font-medium tracking-[0.22em] uppercase text-slate-300/80">
+            NEXUS
+          </span>
+        </div>
+      )}
+
+      {/* Модальное окно входа / аккаунта Supabase (не блокирует стартовый экран) */}
+      <AuthModal />
 
       {/* Стартовая стеклянная 3D-сфера (после входа на главную страницу закрывается) */}
       {globeMounted && (

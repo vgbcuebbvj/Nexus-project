@@ -18,9 +18,15 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  STORAGE_KEYS,
+  isCloudReadyForUser,
+  readScopedJson,
+  writeScopedJson,
+} from '../lib/scopedStorage';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
-const STORAGE_KEY = 'nexus_map_widget_v1';
+const STORAGE_KEY = STORAGE_KEYS.mapState;
 const DEFAULT_CENTER = { lat: 41.2995, lon: 69.2401, label: 'Ташкент, Узбекистан' };
 const COORD_REGEX = /^\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*$/;
 const NOMINATIM_BASE = 'https://nominatim.openstreetmap.org';
@@ -76,42 +82,35 @@ function shortLabelFromDisplayName(displayName) {
   return parts.slice(0, 2).join(', ') || displayName;
 }
 
-function loadLocalMapState() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { favorites: [], lastLocation: null };
-    const parsed = JSON.parse(raw);
-    const favorites = Array.isArray(parsed?.favorites)
-      ? parsed.favorites.filter(
-          (item) =>
-            item &&
-            typeof item.id === 'string' &&
-            Number.isFinite(Number(item.lat)) &&
-            Number.isFinite(Number(item.lon)),
-        )
-      : [];
-    const last = parsed?.lastLocation;
-    const lastLocation =
-      last && Number.isFinite(Number(last.lat)) && Number.isFinite(Number(last.lon))
-        ? {
-            lat: Number(last.lat),
-            lon: Number(last.lon),
-            label: String(last.label || formatCoords(last.lat, last.lon)),
-            address: String(last.address || last.label || formatCoords(last.lat, last.lon)),
-          }
-        : null;
-    return { favorites, lastLocation };
-  } catch {
+function loadLocalMapState(userId = null) {
+  const parsed = readScopedJson(STORAGE_KEY, userId);
+  if (!parsed || typeof parsed !== 'object') {
     return { favorites: [], lastLocation: null };
   }
+  const favorites = Array.isArray(parsed?.favorites)
+    ? parsed.favorites.filter(
+        (item) =>
+          item &&
+          typeof item.id === 'string' &&
+          Number.isFinite(Number(item.lat)) &&
+          Number.isFinite(Number(item.lon)),
+      )
+    : [];
+  const last = parsed?.lastLocation;
+  const lastLocation =
+    last && Number.isFinite(Number(last.lat)) && Number.isFinite(Number(last.lon))
+      ? {
+          lat: Number(last.lat),
+          lon: Number(last.lon),
+          label: String(last.label || formatCoords(last.lat, last.lon)),
+          address: String(last.address || last.label || formatCoords(last.lat, last.lon)),
+        }
+      : null;
+  return { favorites, lastLocation };
 }
 
-function saveLocalMapState(state) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // Ignore storage quota errors
-  }
+function saveLocalMapState(state, userId = null) {
+  writeScopedJson(STORAGE_KEY, state, userId);
 }
 
 function sanitizeRemoteMapState(raw) {
@@ -235,8 +234,48 @@ export default function MapSearchWidget({ dark = true }) {
     }
 
     loadRemote();
+
+    const onCloudSynced = (e) => {
+      const userId = e?.detail?.userId || null;
+      userIdRef.current = userId;
+      const remoteState = sanitizeRemoteMapState(e?.detail?.mapState);
+      if (remoteState) {
+        setFavorites(remoteState.favorites);
+        if (remoteState.lastLocation) {
+          setSelectedPlace(remoteState.lastLocation);
+        }
+        saveLocalMapState(remoteState, userId);
+      }
+      setSyncMode(userId ? 'supabase' : 'local');
+    };
+
+    const onAuthChanged = (e) => {
+      const userId = e?.detail?.userId || null;
+      userIdRef.current = userId;
+      if (!userId) {
+        // При выходе возвращаем гостевые сохранённые точки (кэш аккаунта не утекает)
+        const guest = loadLocalMapState(null);
+        setFavorites(guest.favorites);
+        setSelectedPlace(
+          guest.lastLocation || {
+            lat: DEFAULT_CENTER.lat,
+            lon: DEFAULT_CENTER.lon,
+            label: DEFAULT_CENTER.label,
+            address: DEFAULT_CENTER.label,
+            isDefault: true,
+          },
+        );
+        setSyncMode('local');
+      }
+    };
+
+    window.addEventListener('nexus:cloud-synced', onCloudSynced);
+    window.addEventListener('nexus:auth-changed', onAuthChanged);
+
     return () => {
       cancelled = true;
+      window.removeEventListener('nexus:cloud-synced', onCloudSynced);
+      window.removeEventListener('nexus:auth-changed', onAuthChanged);
     };
   }, []);
 
@@ -245,55 +284,49 @@ export default function MapSearchWidget({ dark = true }) {
       favorites: nextFavorites,
       lastLocation: nextLastLocation && !nextLastLocation.isDefault ? nextLastLocation : null,
     };
-    saveLocalMapState(payload);
+    const activeUserId = userIdRef.current;
+    saveLocalMapState(payload, activeUserId);
 
     // Сообщаем App.jsx о новом map_state, чтобы при ресайзе/пресетах он не перезатёрся
     window.dispatchEvent(
       new CustomEvent('nexus:map-state-saved', { detail: payload }),
     );
 
-    if (!isSupabaseConfigured || !supabase) return;
+    // Никогда не перезаписываем облачную строку до завершения первичной загрузки облака
+    if (
+      !isSupabaseConfigured ||
+      !supabase ||
+      !activeUserId ||
+      !isCloudReadyForUser(activeUserId)
+    ) {
+      return;
+    }
 
     try {
-      let userId = userIdRef.current;
-      if (!userId) {
-        const { data: sessionData } = await supabase.auth.getSession();
-        userId = sessionData?.session?.user?.id || null;
-        userIdRef.current = userId;
-      }
-      if (!userId) {
-        setSyncMode('local');
-        return;
-      }
-
-      const workspaceKey = `user:${userId}`;
       const { data: existing } = await supabase
         .from('workspace_settings')
-        .select('ui_config, selected_apps, widget_order')
-        .eq('user_id', userId)
+        .select('ui_config')
+        .eq('user_id', activeUserId)
         .maybeSingle();
 
+      if (!existing) return;
+
       const mergedUiConfig = {
-        ...(existing?.ui_config && typeof existing.ui_config === 'object'
+        ...(existing.ui_config && typeof existing.ui_config === 'object'
           ? existing.ui_config
           : {}),
         map_state: payload,
       };
 
-      const row = {
-        workspace_key: workspaceKey,
-        user_id: userId,
-        selected_apps: Array.isArray(existing?.selected_apps) ? existing.selected_apps : [],
-        widget_order: Array.isArray(existing?.widget_order) ? existing.widget_order : [],
-        ui_config: mergedUiConfig,
-        updated_at: new Date().toISOString(),
-      };
-
-      const { error: upsertError } = await supabase
+      const { error: updateError } = await supabase
         .from('workspace_settings')
-        .upsert(row, { onConflict: 'workspace_key' });
+        .update({
+          ui_config: mergedUiConfig,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('user_id', activeUserId);
 
-      if (upsertError) throw upsertError;
+      if (updateError) throw updateError;
       setSyncMode('supabase');
     } catch {
       setSyncMode('local');
