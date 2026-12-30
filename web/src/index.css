@@ -483,3 +483,65 @@ body.nexus-resizing iframe {
   background: transparent !important;
   border: none !important;
 }
+
+/* ===========================
+   Новогодний режим (New Year Mode)
+   =========================== */
+
+@keyframes nexus-aurora-drift {
+  0%,
+  100% {
+    transform: translate3d(-2%, 0, 0) scale(1);
+    opacity: 0.78;
+  }
+  50% {
+    transform: translate3d(2%, 2%, 0) scale(1.04);
+    opacity: 1;
+  }
+}
+
+.nexus-aurora {
+  animation: nexus-aurora-drift 14s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes nexus-bokeh-twinkle {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scale(0.95);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.08);
+    opacity: 0.95;
+  }
+}
+
+.nexus-bokeh {
+  animation: nexus-bokeh-twinkle 7s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* Объёмная SVG-шапка снега на карточках: плавный рост через GPU scaleY(var(--nexus-snow-level)) */
+.nexus-snow-cap {
+  transform-origin: top center;
+  transform: scaleY(var(--nexus-snow-level, 0));
+  opacity: clamp(0, calc(var(--nexus-snow-level, 0) * 1.4), 1);
+  transition:
+    transform 1.15s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.55s ease-out;
+  will-change: transform, opacity;
+}
+
+/* В новогоднем режиме слегка усиливаем контраст тёмного стекла для идеальной читаемости */
+.nexus-newyear-mode .nexus-glass {
+  border-color: rgba(186, 230, 253, 0.22);
+}
+
+/* Отключаем плавные анимации сияния, если пользователь предпочитает reduced-motion */
+@media (prefers-reduced-motion: reduce) {
+  .nexus-aurora,
+  .nexus-bokeh {
+    animation: none;
+  }
+}

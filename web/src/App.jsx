@@ -28,6 +28,7 @@ import {
   RefreshCw,
   Settings,
   SlidersHorizontal,
+  Snowflake,
   StickyNote,
   Sun,
   Trash2,
@@ -37,8 +38,11 @@ import AmbientMenuButton from './components/AmbientMenuButton';
 import AuthButton from './components/AuthButton';
 import AuthModal from './components/AuthModal';
 import HexGlobeSelector from './components/HexGlobeSelector';
+import NewYearBackdrop from './components/NewYearBackdrop';
+import NewYearCountdown from './components/NewYearCountdown';
 import NexusLogo from './components/NexusLogo';
 import SettingsDrawer from './components/SettingsDrawer';
+import SnowfallOverlay from './components/SnowfallOverlay';
 import SortableWidgetCard from './components/SortableWidgetCard';
 import {
   BUILTIN_PRESETS,
@@ -58,6 +62,7 @@ import {
   saveNexusSettings,
 } from './config/landscapes';
 import { useAuth } from './context/AuthContext';
+import { useSnowAccumulation } from './hooks/useSnowAccumulation';
 import { useWeather } from './hooks/useWeather';
 import {
   STORAGE_KEYS,
@@ -76,6 +81,23 @@ const AMBIENT_STORAGE_KEY = STORAGE_KEYS.ambientState;
 const STORAGE_APPS_KEY = STORAGE_KEYS.selectedApps;
 const STORAGE_NOTES_KEY = STORAGE_KEYS.notes;
 const ONBOARDING_DONE_KEY = 'nexus_onboarding_done_v1';
+const NEW_YEAR_MODE_KEY = 'nexus_new_year_mode_v1';
+
+function loadNewYearMode() {
+  try {
+    return localStorage.getItem(NEW_YEAR_MODE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveNewYearMode(enabled) {
+  try {
+    localStorage.setItem(NEW_YEAR_MODE_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function loadOnboardingDone() {
   try {
@@ -468,6 +490,9 @@ function NotesDrawer({
 
 export default function App() {
   const [settings, setSettings] = useState(loadNexusSettings);
+  const [isNewYearMode, setIsNewYearMode] = useState(loadNewYearMode);
+  const rootContainerRef = useRef(null);
+  const dragShakeRef = useRef({ lastX: 0, lastDir: 0, flips: 0, resetAt: 0 });
   const [guestOnboardingDone, setGuestOnboardingDone] = useState(loadOnboardingDone);
   // open | exiting | closed (после входа на главную страницу сфера закрыта и не редактируется)
   const [globePhase, setGlobePhase] = useState(() =>
@@ -897,6 +922,14 @@ export default function App() {
     updateSettings({ timeMode: settings.timeMode === 'day' ? 'night' : 'day' });
   };
 
+  const toggleNewYearMode = () => {
+    setIsNewYearMode((prev) => {
+      const next = !prev;
+      saveNewYearMode(next);
+      return next;
+    });
+  };
+
   const persistWorkspaceSettings = useCallback(
     async ({
       nextApps = selectedApps,
@@ -1205,7 +1238,11 @@ export default function App() {
     }
   };
 
-  const effectiveTimeOfDay = settings.timeMode === 'day' ? 'day' : 'night';
+  const effectiveTimeOfDay = isNewYearMode
+    ? 'night'
+    : settings.timeMode === 'day'
+      ? 'day'
+      : 'night';
   const isDay = effectiveTimeOfDay === 'day';
 
   const activeWidgets = useMemo(() => {
@@ -1277,6 +1314,40 @@ export default function App() {
   const globeHidden = globePhase === 'exiting';
   const hubConcealed = authLoading || (globeMounted && globePhase === 'open');
 
+  const { triggerShake } = useSnowAccumulation(
+    isNewYearMode && !hubConcealed,
+    rootContainerRef,
+  );
+
+  // Стряхиваем снег при активной тряске перетаскиваемой карточки
+  const handleDragMove = useCallback(
+    (event) => {
+      if (!isNewYearMode) return;
+      const dx = event?.delta?.x ?? 0;
+      const tracker = dragShakeRef.current;
+      const now = performance.now();
+      if (now > tracker.resetAt) {
+        tracker.flips = 0;
+        tracker.lastDir = 0;
+      }
+      const step = dx - tracker.lastX;
+      tracker.lastX = dx;
+      if (Math.abs(step) > 16) {
+        const dir = step > 0 ? 1 : -1;
+        if (tracker.lastDir !== 0 && dir !== tracker.lastDir) {
+          tracker.flips += 1;
+          tracker.resetAt = now + 700;
+          if (tracker.flips >= 2) {
+            tracker.flips = 0;
+            triggerShake();
+          }
+        }
+        tracker.lastDir = dir;
+      }
+    },
+    [isNewYearMode, triggerShake],
+  );
+
   const weatherTooltip = weatherState.error
     ? `Не удалось обновить (${weatherState.error})${weatherState.updatedLabel ? `. Кэш от ${weatherState.updatedLabel}` : ''}`
     : weatherState.updatedLabel
@@ -1287,10 +1358,13 @@ export default function App() {
     <>
       {/* Главный экран Workspace Hub: симметричный плавный переход со сферой */}
       <div
+        ref={rootContainerRef}
         style={glassVariables}
         className={`relative isolate min-h-screen w-full overflow-x-hidden p-3.5 sm:p-5 transition-all duration-700 ease-out ${
           isDay ? 'nexus-theme-day text-slate-900' : 'nexus-theme-night text-slate-100'
-        } ${themeSwitching ? 'nexus-theme-switching' : ''} ${
+        } ${isNewYearMode ? 'nexus-newyear-mode' : ''} ${
+          themeSwitching ? 'nexus-theme-switching' : ''
+        } ${
           hubConcealed
             ? 'opacity-0 scale-[0.97] pointer-events-none'
             : 'opacity-100 scale-100'
@@ -1307,15 +1381,27 @@ export default function App() {
         />
       )}
 
-      {/* Верхняя панель NEXUS */}
-      <header className="nexus-glass relative z-30 mx-auto mb-5 flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-5">
-        <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+      {/* Новогодний зимний фон с северным сиянием и боке + лёгкий canvas-снегопад */}
+      {isNewYearMode && !hubConcealed && (
+        <>
+          <NewYearBackdrop />
+          <SnowfallOverlay />
+        </>
+      )}
+
+      {/* Верхняя панель NEXUS: строго в одну горизонтальную линию (без overflow clip для меню) */}
+      <header
+        className={`nexus-glass relative z-30 mx-auto mb-5 flex max-w-[1600px] flex-nowrap items-center justify-between ${
+          isNewYearMode ? 'gap-1.5 px-3 py-2 sm:gap-2 sm:px-4' : 'gap-2 px-3.5 py-2.5 sm:gap-3 sm:px-5'
+        }`}
+      >
+        <div className={`flex items-center shrink-0 min-w-0 ${isNewYearMode ? 'gap-2' : 'gap-2.5 sm:gap-3'}`}>
           {/* Бренд NEXUS */}
-          <div className="flex items-center gap-2.5 shrink-0">
-            <NexusLogo size={36} animated />
-            <div className="leading-none">
-              <div className="text-sm font-bold tracking-[0.22em] text-white">NEXUS</div>
-              <div className="hidden sm:block text-[9px] uppercase tracking-[0.18em] text-slate-300/75 mt-0.5">
+          <div className="flex items-center gap-2 shrink-0">
+            <NexusLogo size={isNewYearMode ? 32 : 36} animated />
+            <div className="leading-none hidden sm:block">
+              <div className="text-sm font-bold tracking-[0.2em] text-white">NEXUS</div>
+              <div className="hidden 2xl:block text-[9px] uppercase tracking-[0.18em] text-slate-300/75 mt-0.5">
                 Workspace
               </div>
             </div>
@@ -1329,18 +1415,17 @@ export default function App() {
             type="button"
             onClick={weatherState.refresh}
             title={weatherTooltip}
-            className="hidden lg:flex items-center gap-2 rounded-full border border-white/12 bg-white/[0.06] px-3 py-1 text-xs text-slate-200 transition hover:bg-white/[0.12] hover:border-white/25"
+            className="hidden xl:flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/12 bg-white/[0.06] px-2.5 py-1 text-xs text-slate-200 transition hover:bg-white/[0.12] hover:border-white/25"
           >
             <WeatherIcon
-              className={`w-4 h-4 shrink-0 ${
+              className={`w-3.5 h-3.5 shrink-0 ${
                 weatherState.error ? 'text-amber-300' : 'text-sky-300'
               }`}
             />
-            <span className="text-slate-300/90">Ташкент:</span>
             <span className="font-semibold font-mono text-white">
               {weatherState.weather ? `${weatherState.weather.temperature > 0 ? '+' : ''}${weatherState.weather.temperature}°C` : '…'}
             </span>
-            <span className="hidden xl:inline text-slate-300/80">
+            <span className={`text-slate-300/80 ${isNewYearMode ? 'hidden' : 'hidden 2xl:inline'}`}>
               {weatherState.description}
             </span>
             {weatherState.loading && (
@@ -1350,11 +1435,13 @@ export default function App() {
         </div>
 
         {/* Две вкладки */}
-        <nav className="inline-flex rounded-xl border border-white/12 bg-black/25 p-1">
+        <nav className="inline-flex shrink-0 flex-nowrap rounded-xl border border-white/12 bg-black/25 p-1">
           <button
             type="button"
             onClick={() => setActiveTab('catalog')}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium transition ${
+            className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg py-1.5 font-medium transition ${
+              isNewYearMode ? 'px-2 text-xs' : 'px-2.5 sm:px-3 text-xs sm:text-sm'
+            } ${
               activeTab === 'catalog'
                 ? isDay
                   ? 'nexus-nav-active'
@@ -1362,13 +1449,16 @@ export default function App() {
                 : 'text-slate-300/80 hover:text-white'
             }`}
           >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            Выбор приложений
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden lg:inline">Выбор приложений</span>
+            <span className="lg:hidden">Виджеты</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('hub')}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium transition ${
+            className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg py-1.5 font-medium transition ${
+              isNewYearMode ? 'px-2 text-xs' : 'px-2.5 sm:px-3 text-xs sm:text-sm'
+            } ${
               activeTab === 'hub'
                 ? isDay
                   ? 'nexus-nav-active'
@@ -1376,8 +1466,8 @@ export default function App() {
                 : 'text-slate-300/80 hover:text-white'
             }`}
           >
-            <LayoutGrid className="w-3.5 h-3.5" />
-            Рабочий хаб
+            <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+            <span>Рабочий хаб</span>
             <span className="ml-0.5 rounded-full bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">
               {activeWidgets.length}
             </span>
@@ -1385,26 +1475,48 @@ export default function App() {
         </nav>
 
         {/* Действия справа */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className={`flex shrink-0 flex-nowrap items-center ${isNewYearMode ? 'gap-1' : 'gap-1.5'}`}>
+          {/* Таймер обратного отсчёта до Нового года (только в новогоднем режиме) */}
+          {isNewYearMode && <NewYearCountdown />}
+
           <AmbientMenuButton />
+
+          <button
+            type="button"
+            onClick={toggleNewYearMode}
+            aria-label={isNewYearMode ? 'Выключить новогодний режим' : 'Включить новогодний режим'}
+            title="Новогодний режим (зимние пейзажи, снегопад, сугробы и таймер)"
+            className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border text-xs font-semibold transition ${
+              isNewYearMode
+                ? 'border-cyan-300/50 bg-cyan-400/22 px-2.5 text-cyan-100 shadow-sm shadow-cyan-500/20 hover:bg-cyan-400/30'
+                : 'border-white/15 bg-white/[0.08] px-2.5 text-slate-200 hover:border-cyan-300/35 hover:bg-cyan-500/15 hover:text-white'
+            }`}
+          >
+            <Snowflake className={`w-3.5 h-3.5 shrink-0 ${isNewYearMode ? 'text-cyan-200 animate-spin [animation-duration:9s]' : 'text-sky-300'}`} />
+            <span className={isNewYearMode ? 'hidden 2xl:inline' : 'hidden xl:inline'}>Новый год</span>
+          </button>
 
           <button
             type="button"
             onClick={toggleTimeMode}
             aria-label={isDay ? 'Переключить на ночной пейзаж' : 'Переключить на дневной пейзаж'}
             title="Переключить режим День / Ночь"
-            className={`flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+            className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border text-xs font-semibold transition ${
+              isNewYearMode ? 'px-2.5' : 'px-3'
+            } ${
               isDay
                 ? 'border-amber-300/40 bg-amber-400/18 text-amber-100 hover:bg-amber-400/28'
                 : 'border-sky-300/35 bg-sky-500/18 text-sky-100 hover:bg-sky-500/28'
             }`}
           >
             {isDay ? (
-              <Sun className="w-3.5 h-3.5 text-amber-300" />
+              <Sun className="w-3.5 h-3.5 shrink-0 text-amber-300" />
             ) : (
-              <Moon className="w-3.5 h-3.5 text-sky-300" />
+              <Moon className="w-3.5 h-3.5 shrink-0 text-sky-300" />
             )}
-            <span>{isDay ? 'День' : 'Ночь'}</span>
+            <span className={isNewYearMode ? 'hidden 2xl:inline' : 'hidden sm:inline'}>
+              {isDay ? 'День' : 'Ночь'}
+            </span>
           </button>
 
           <AuthButton />
@@ -1417,7 +1529,7 @@ export default function App() {
             }}
             aria-label="Открыть настройки"
             title="Настройки оформления и интерфейса"
-            className={`flex h-8 w-8 items-center justify-center rounded-full border transition ${
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition ${
               settingsOpen
                 ? 'border-sky-400/50 bg-sky-500/25 text-sky-200'
                 : 'border-white/15 bg-white/[0.08] text-white hover:bg-white/[0.16]'
@@ -1430,14 +1542,14 @@ export default function App() {
             type="button"
             onClick={toggleFullscreen}
             title={isFullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'}
-            className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/[0.16]"
+            className="flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/15 bg-white/[0.08] px-2.5 text-xs font-medium text-white transition hover:bg-white/[0.16]"
           >
             {isFullscreen ? (
-              <Minimize2 className="w-3.5 h-3.5" />
+              <Minimize2 className="w-3.5 h-3.5 shrink-0" />
             ) : (
-              <Maximize2 className="w-3.5 h-3.5" />
+              <Maximize2 className="w-3.5 h-3.5 shrink-0" />
             )}
-            <span className="hidden md:inline">
+            <span className={isNewYearMode ? 'hidden 2xl:inline' : 'hidden md:inline'}>
               {isFullscreen ? 'Свернуть' : 'Развернуть'}
             </span>
           </button>
@@ -1687,6 +1799,7 @@ export default function App() {
               modifiers={DND_MODIFIERS}
               autoScroll={DND_AUTO_SCROLL}
               collisionDetection={closestCenter}
+              onDragMove={handleDragMove}
               onDragEnd={handleDragEnd}
             >
               <SortableContext
@@ -1706,6 +1819,7 @@ export default function App() {
                         rowSpan={layout.rowSpan}
                         gridColumns={gridColumns}
                         gridWidth={gridWidth}
+                        showSnowCap={isNewYearMode}
                         onResize={handleResizeWidget}
                         onResetSize={handleResetWidgetSize}
                       >

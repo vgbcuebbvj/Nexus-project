@@ -9,6 +9,7 @@ import {
   MIN_ROW_SPAN,
   clampSpan,
 } from '../config/presets';
+import SnowCap from './SnowCap';
 
 const QUICK_WIDTHS = [1, 2, 3, 4, 6];
 const ROW_UNIT_PX = 104;
@@ -20,6 +21,7 @@ export default function SortableWidgetCard({
   rowSpan,
   gridColumns = 6,
   gridWidth = 1200,
+  showSnowCap = false,
   onResize,
   onResetSize,
   children,
@@ -184,6 +186,9 @@ export default function SortableWidgetCard({
             : ''
       }`}
     >
+      {/* Объёмная волнистая снежная шапка (рендерится только в новогоднем режиме) */}
+      {showSnowCap && <SnowCap />}
+
       {/* Верхняя полоса управления карточкой: drag-ручка + быстрый выбор размера */}
       <div className="mb-1.5 -mt-2 flex items-center justify-between gap-2 shrink-0">
         <span className="w-12" aria-hidden="true" />
