@@ -28,16 +28,18 @@ function SnowfallOverlay() {
     const maxDpr = isMobile ? 1.25 : 2;
     const flakeCount = isMobile ? 42 : 105;
 
-    let width = window.innerWidth;
-    let height = window.innerHeight;
+    let width = window.visualViewport?.width || window.innerWidth;
+    let height = window.visualViewport?.height || window.innerHeight;
     let dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
 
     const resize = () => {
-      width = window.innerWidth;
-      height = window.innerHeight;
+      width = Math.round(window.visualViewport?.width || window.innerWidth);
+      height = Math.round(window.visualViewport?.height || window.innerHeight);
       dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
@@ -76,7 +78,14 @@ function SnowfallOverlay() {
       });
     };
 
+    const onOrientation = () => {
+      // Короткая задержка позволяет браузеру завершить перерасчёт размеров после поворота
+      setTimeout(resize, 120);
+    };
+
     window.addEventListener('resize', resize);
+    window.addEventListener('orientationchange', onOrientation);
+    window.visualViewport?.addEventListener('resize', resize);
     window.addEventListener('nexus:snow-shake', spawnShakeBurst);
 
     let rafId = 0;
@@ -148,6 +157,8 @@ function SnowfallOverlay() {
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
+      window.removeEventListener('orientationchange', onOrientation);
+      window.visualViewport?.removeEventListener('resize', resize);
       window.removeEventListener('nexus:snow-shake', spawnShakeBurst);
       document.removeEventListener('visibilitychange', onVisibility);
       ctx.clearRect(0, 0, width, height);

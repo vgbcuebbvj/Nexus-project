@@ -110,19 +110,55 @@
   opacity: 0.72;
 }
 
-/* Адаптивная 6-колоночная Bento-сетка с плотной укладкой */
+/* Адаптивная Bento-сетка:
+   < 640px      -> 1 колонка, естественная авто-высота (без растягивания пустых карточек)
+   640–1023px   -> 2 колонки (планшеты портрет/альбом), компактные строки minmax(220px, auto)
+   1024–1279px  -> 3 колонки (крупные планшеты / ноутбуки), ручной ресайз
+   >= 1280px    -> 6 колонок (десктоп), полная Bento-сетка */
 .nexus-bento-grid {
   display: grid;
   grid-template-columns: repeat(1, minmax(0, 1fr));
-  gap: 14px;
+  gap: 12px;
   grid-auto-flow: dense;
-  grid-auto-rows: minmax(104px, auto);
+  grid-auto-rows: auto;
+  align-items: start;
 }
 
-@media (min-width: 768px) {
+@media (max-width: 639px) {
+  .nexus-bento-grid > .nexus-glass-card {
+    grid-area: auto !important;
+    grid-column: auto !important;
+    grid-row: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+  }
+
+  .nexus-glass-card {
+    padding: 14px;
+    border-radius: 18px;
+  }
+}
+
+@media (min-width: 640px) and (max-width: 1023px) {
+  .nexus-bento-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    grid-auto-rows: minmax(220px, auto);
+    align-items: stretch;
+  }
+
+  .nexus-bento-grid > .nexus-glass-card {
+    grid-row: auto !important;
+    min-height: 0 !important;
+  }
+}
+
+@media (min-width: 1024px) {
   .nexus-bento-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 18px;
+    grid-auto-rows: minmax(104px, auto);
+    align-items: stretch;
   }
 }
 
@@ -131,6 +167,41 @@
     grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 18px;
   }
+}
+
+/* Скрытие скроллбара для узких горизонтальных панелей (например, кнопки навбара на планшетах) */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Безопасные отступы (вырезы экрана, Dynamic Island, жесты iOS/Android) */
+.nexus-safe-page {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+}
+
+@media (min-width: 640px) {
+  .nexus-safe-page {
+    padding-top: max(1rem, env(safe-area-inset-top));
+    padding-right: max(1.25rem, env(safe-area-inset-right));
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+    padding-left: max(1.25rem, env(safe-area-inset-left));
+  }
+}
+
+.nexus-safe-drawer {
+  height: 100dvh;
+  max-height: 100dvh;
+  padding-top: env(safe-area-inset-top);
+  padding-right: env(safe-area-inset-right);
+  padding-bottom: env(safe-area-inset-bottom);
 }
 
 /* Во время ресайза отключаем выделение текста и перехват курсора в iframe (Spotify / Яндекс) */

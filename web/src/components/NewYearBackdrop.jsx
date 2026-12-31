@@ -105,7 +105,13 @@ function NewYearBackdrop() {
       </div>
 
       {/* Компактный переключатель 3 новогодних пейзажей внизу слева */}
-      <div className="fixed bottom-3.5 left-4 z-30 hidden sm:flex items-center gap-1 rounded-full border border-cyan-200/20 bg-slate-950/65 px-2 py-1 text-[10px] text-slate-200 shadow-lg backdrop-blur-md">
+      <div
+        className="fixed z-30 hidden sm:flex items-center gap-1 rounded-full border border-cyan-200/20 bg-slate-950/65 px-2 py-1 text-[10px] text-slate-200 shadow-lg backdrop-blur-md"
+        style={{
+          bottom: 'max(0.875rem, env(safe-area-inset-bottom))',
+          left: 'max(1rem, env(safe-area-inset-left))',
+        }}
+      >
         <Sparkles className="w-3 h-3 text-amber-300 shrink-0 mr-0.5" />
         {SCENES.map((scene, idx) => {
           const active = idx === sceneIdx;

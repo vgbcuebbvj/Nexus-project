@@ -217,11 +217,11 @@ const LiveClock = memo(function LiveClock() {
   }, []);
 
   return (
-    <div className="flex items-baseline gap-2.5 border-l border-white/15 pl-3 sm:pl-4">
-      <span className="font-mono text-xl sm:text-2xl font-bold tracking-wider text-white">
+    <div className="flex items-baseline gap-2 border-l border-white/15 pl-2.5 sm:pl-3.5">
+      <span className="font-mono text-base sm:text-xl lg:text-2xl font-bold tracking-wider text-white whitespace-nowrap">
         {formatClock(now)}
       </span>
-      <span className="hidden sm:inline text-xs font-medium capitalize text-slate-300/90">
+      <span className="hidden md:inline text-xs font-medium capitalize text-slate-300/90 whitespace-nowrap">
         {formatDateLabel(now)}
       </span>
     </div>
@@ -333,8 +333,9 @@ function NotesDrawer({
         onClick={onToggle}
         aria-label={open ? 'Закрыть заметки' : 'Открыть заметки'}
         aria-expanded={open}
-        className={`fixed top-1/2 -translate-y-1/2 flex flex-col items-center gap-2 rounded-l-2xl border border-r-0 border-white/15 bg-slate-950/88 px-2.5 py-4 text-white shadow-2xl backdrop-blur-xl transition-all duration-300 hover:bg-slate-900 ${
-          open ? 'right-[min(24rem,100vw)] z-50' : 'right-0'
+        style={open ? undefined : { right: 'env(safe-area-inset-right, 0px)' }}
+        className={`fixed top-1/2 -translate-y-1/2 flex flex-col items-center gap-1.5 sm:gap-2 rounded-l-2xl border border-r-0 border-white/15 bg-slate-950/88 px-1.5 py-3 sm:px-2.5 sm:py-4 text-white shadow-2xl backdrop-blur-xl transition-all duration-300 hover:bg-slate-900 ${
+          open ? 'right-[min(24rem,100vw)] z-50' : ''
         } ${hidden ? 'z-30 opacity-0 pointer-events-none' : 'z-50 opacity-100'}`}
       >
         <StickyNote className="w-4 h-4 text-amber-300" />
@@ -353,7 +354,7 @@ function NotesDrawer({
 
       {/* Выдвижная панель заметок */}
       <aside
-        className={`fixed top-0 right-0 z-50 flex h-full w-full max-w-sm flex-col border-l border-white/15 bg-slate-950/90 text-slate-100 shadow-2xl backdrop-blur-2xl transition-transform duration-300 ease-out ${
+        className={`nexus-safe-drawer fixed top-0 right-0 z-50 flex w-full max-w-sm flex-col border-l border-white/15 bg-slate-950/90 text-slate-100 shadow-2xl backdrop-blur-2xl transition-transform duration-300 ease-out ${
           open ? 'translate-x-0' : 'translate-x-full'
         }`}
       >
@@ -575,17 +576,27 @@ export default function App() {
   const [gridColumns, setGridColumns] = useState(() => {
     if (typeof window === 'undefined') return 6;
     if (window.innerWidth >= 1280) return 6;
-    if (window.innerWidth >= 768) return 3;
+    if (window.innerWidth >= 1024) return 3;
+    if (window.innerWidth >= 640) return 2;
     return 1;
   });
 
   useEffect(() => {
     const updateCols = () => {
       const w = window.innerWidth;
-      setGridColumns(w >= 1280 ? 6 : w >= 768 ? 3 : 1);
+      setGridColumns(w >= 1280 ? 6 : w >= 1024 ? 3 : w >= 640 ? 2 : 1);
+    };
+    const onOrientation = () => {
+      setTimeout(updateCols, 100);
     };
     window.addEventListener('resize', updateCols);
-    return () => window.removeEventListener('resize', updateCols);
+    window.addEventListener('orientationchange', onOrientation);
+    window.visualViewport?.addEventListener('resize', updateCols);
+    return () => {
+      window.removeEventListener('resize', updateCols);
+      window.removeEventListener('orientationchange', onOrientation);
+      window.visualViewport?.removeEventListener('resize', updateCols);
+    };
   }, []);
 
   useEffect(() => {
@@ -1360,7 +1371,7 @@ export default function App() {
       <div
         ref={rootContainerRef}
         style={glassVariables}
-        className={`relative isolate min-h-screen w-full overflow-x-hidden p-3.5 sm:p-5 transition-all duration-700 ease-out ${
+        className={`nexus-safe-page relative isolate min-h-[100dvh] w-full overflow-x-hidden transition-all duration-700 ease-out ${
           isDay ? 'nexus-theme-day text-slate-900' : 'nexus-theme-night text-slate-100'
         } ${isNewYearMode ? 'nexus-newyear-mode' : ''} ${
           themeSwitching ? 'nexus-theme-switching' : ''
@@ -1389,17 +1400,20 @@ export default function App() {
         </>
       )}
 
-      {/* Верхняя панель NEXUS: строго в одну горизонтальную линию (без overflow clip для меню) */}
+      {/* Верхняя панель NEXUS:
+          < 640px (телефоны)      -> 2 компактные строки (лого/часы/вкладки сверху, действия снизу)
+          640–1199px (планшеты)   -> 1 строка, при нехватке ширины скролл только внутри блока кнопок
+          >= 1200px (десктоп)     -> единая строка с полными подписями */}
       <header
-        className={`nexus-glass relative z-30 mx-auto mb-5 flex max-w-[1600px] flex-nowrap items-center justify-between ${
-          isNewYearMode ? 'gap-1.5 px-3 py-2 sm:gap-2 sm:px-4' : 'gap-2 px-3.5 py-2.5 sm:gap-3 sm:px-5'
+        className={`nexus-glass relative z-30 mx-auto mb-4 sm:mb-5 flex max-w-[1600px] flex-wrap sm:flex-nowrap items-center justify-between ${
+          isNewYearMode ? 'gap-2 px-3 py-2 sm:gap-2 sm:px-3.5' : 'gap-2 px-3 py-2 sm:gap-2.5 sm:px-4'
         }`}
       >
-        <div className={`flex items-center shrink-0 min-w-0 ${isNewYearMode ? 'gap-2' : 'gap-2.5 sm:gap-3'}`}>
+        <div className={`flex items-center shrink-0 min-w-0 ${isNewYearMode ? 'gap-2' : 'gap-2 sm:gap-3'}`}>
           {/* Бренд NEXUS */}
           <div className="flex items-center gap-2 shrink-0">
-            <NexusLogo size={isNewYearMode ? 32 : 36} animated />
-            <div className="leading-none hidden sm:block">
+            <NexusLogo size={isNewYearMode ? 32 : 34} animated />
+            <div className="leading-none hidden md:block">
               <div className="text-sm font-bold tracking-[0.2em] text-white">NEXUS</div>
               <div className="hidden 2xl:block text-[9px] uppercase tracking-[0.18em] text-slate-300/75 mt-0.5">
                 Workspace
@@ -1439,8 +1453,9 @@ export default function App() {
           <button
             type="button"
             onClick={() => setActiveTab('catalog')}
-            className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg py-1.5 font-medium transition ${
-              isNewYearMode ? 'px-2 text-xs' : 'px-2.5 sm:px-3 text-xs sm:text-sm'
+            title="Выбор приложений"
+            className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg py-1 font-medium transition ${
+              isNewYearMode ? 'px-2 text-xs' : 'px-2 sm:px-2.5 xl:px-3 text-xs xl:text-sm'
             } ${
               activeTab === 'catalog'
                 ? isDay
@@ -1450,14 +1465,15 @@ export default function App() {
             }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden lg:inline">Выбор приложений</span>
-            <span className="lg:hidden">Виджеты</span>
+            <span className="hidden xl:inline">Выбор приложений</span>
+            <span className="xl:hidden">Виджеты</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('hub')}
-            className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg py-1.5 font-medium transition ${
-              isNewYearMode ? 'px-2 text-xs' : 'px-2.5 sm:px-3 text-xs sm:text-sm'
+            title="Рабочий хаб"
+            className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg py-1 font-medium transition ${
+              isNewYearMode ? 'px-2 text-xs' : 'px-2 sm:px-2.5 xl:px-3 text-xs xl:text-sm'
             } ${
               activeTab === 'hub'
                 ? isDay
@@ -1467,15 +1483,23 @@ export default function App() {
             }`}
           >
             <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
-            <span>Рабочий хаб</span>
+            <span className="hidden sm:inline">Рабочий хаб</span>
+            <span className="sm:hidden">Хаб</span>
             <span className="ml-0.5 rounded-full bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">
               {activeWidgets.length}
             </span>
           </button>
         </nav>
 
-        {/* Действия справа */}
-        <div className={`flex shrink-0 flex-nowrap items-center ${isNewYearMode ? 'gap-1' : 'gap-1.5'}`}>
+        {/* Действия справа:
+            на < 640px переносится аккуратной второй строкой во всю ширину;
+            на 640–1023px прокручивается только этот блок (без обрезки всего header);
+            на >= 1024px overflow-visible чтобы выпадающее меню звука не обрезалось. */}
+        <div
+          className={`no-scrollbar flex w-full sm:w-auto sm:shrink items-center justify-between sm:justify-end overflow-x-auto lg:overflow-visible pt-1.5 sm:pt-0 border-t border-white/10 sm:border-t-0 ${
+            isNewYearMode ? 'gap-1' : 'gap-1 sm:gap-1.5'
+          }`}
+        >
           {/* Таймер обратного отсчёта до Нового года (только в новогоднем режиме) */}
           {isNewYearMode && <NewYearCountdown />}
 
@@ -1502,7 +1526,7 @@ export default function App() {
             aria-label={isDay ? 'Переключить на ночной пейзаж' : 'Переключить на дневной пейзаж'}
             title="Переключить режим День / Ночь"
             className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border text-xs font-semibold transition ${
-              isNewYearMode ? 'px-2.5' : 'px-3'
+              isNewYearMode ? 'px-2.5' : 'px-2.5 xl:px-3'
             } ${
               isDay
                 ? 'border-amber-300/40 bg-amber-400/18 text-amber-100 hover:bg-amber-400/28'
@@ -1514,7 +1538,7 @@ export default function App() {
             ) : (
               <Moon className="w-3.5 h-3.5 shrink-0 text-sky-300" />
             )}
-            <span className={isNewYearMode ? 'hidden 2xl:inline' : 'hidden sm:inline'}>
+            <span className={isNewYearMode ? 'hidden 2xl:inline' : 'hidden xl:inline'}>
               {isDay ? 'День' : 'Ночь'}
             </span>
           </button>
@@ -1541,6 +1565,7 @@ export default function App() {
           <button
             type="button"
             onClick={toggleFullscreen}
+            aria-label={isFullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'}
             title={isFullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'}
             className="flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/15 bg-white/[0.08] px-2.5 text-xs font-medium text-white transition hover:bg-white/[0.16]"
           >
@@ -1549,7 +1574,7 @@ export default function App() {
             ) : (
               <Maximize2 className="w-3.5 h-3.5 shrink-0" />
             )}
-            <span className={isNewYearMode ? 'hidden 2xl:inline' : 'hidden md:inline'}>
+            <span className={isNewYearMode ? 'hidden 2xl:inline' : 'hidden xl:inline'}>
               {isFullscreen ? 'Свернуть' : 'Развернуть'}
             </span>
           </button>
@@ -1557,7 +1582,7 @@ export default function App() {
       </header>
 
       {/* Основная область */}
-      <main className="relative z-10 mx-auto max-w-[1600px] pr-7">
+      <main className="relative z-10 mx-auto max-w-[1600px] pr-0 sm:pr-7">
         {/* Вкладка «Выбор приложений» */}
         {activeTab === 'catalog' && (
           <section className="flex flex-col gap-5">

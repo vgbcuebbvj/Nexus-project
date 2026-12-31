@@ -41,7 +41,7 @@ export default function SettingsDrawer({
 
       <aside
         aria-label="Настройки фона NEXUS"
-        className={`fixed top-0 right-0 z-50 flex h-full w-full max-w-sm flex-col border-l border-white/12 bg-slate-950/88 text-slate-100 shadow-2xl backdrop-blur-2xl transition-transform duration-300 ease-out ${
+        className={`nexus-safe-drawer fixed top-0 right-0 z-50 flex w-full max-w-sm flex-col border-l border-white/12 bg-slate-950/88 text-slate-100 shadow-2xl backdrop-blur-2xl transition-transform duration-300 ease-out ${
           open ? 'translate-x-0' : 'translate-x-full'
         }`}
       >

@@ -165,20 +165,36 @@ export default function SortableWidgetCard({
     window.addEventListener('pointercancel', handleUp);
   };
 
-  const style = {
-    gridColumn: `span ${effectiveColSpan} / span ${effectiveColSpan}`,
-    gridRow: `span ${effectiveRowSpan} / span ${effectiveRowSpan}`,
-    transform: CSS.Translate.toString(transform),
-    transition: resizing ? 'none' : transition,
-    zIndex: isDragging || resizing || menuOpen ? 40 : undefined,
-  };
+  const style =
+    gridColumns <= 1
+      ? {
+          transform: CSS.Translate.toString(transform),
+          transition: resizing ? 'none' : transition,
+          zIndex: isDragging || resizing || menuOpen ? 40 : undefined,
+        }
+      : gridColumns === 2
+        ? {
+            gridColumn: `span ${effectiveColSpan >= 2 ? 2 : 1} / span ${effectiveColSpan >= 2 ? 2 : 1}`,
+            transform: CSS.Translate.toString(transform),
+            transition: resizing ? 'none' : transition,
+            zIndex: isDragging || resizing || menuOpen ? 40 : undefined,
+          }
+        : {
+            gridColumn: `span ${effectiveColSpan} / span ${effectiveColSpan}`,
+            gridRow: `span ${effectiveRowSpan} / span ${effectiveRowSpan}`,
+            transform: CSS.Translate.toString(transform),
+            transition: resizing ? 'none' : transition,
+            zIndex: isDragging || resizing || menuOpen ? 40 : undefined,
+          };
 
   return (
     <article
       ref={setCombinedRef}
       style={style}
       data-compact={isCompact ? 'true' : 'false'}
-      className={`nexus-glass nexus-glass-card relative flex flex-col min-w-0 h-full ${
+      className={`nexus-glass nexus-glass-card relative flex flex-col min-w-0 ${
+        gridColumns >= 3 ? 'h-full' : 'h-auto min-h-0'
+      } ${
         isDragging
           ? 'ring-2 ring-sky-400/60 shadow-2xl shadow-sky-950/60 opacity-95 scale-[1.01]'
           : resizing
@@ -205,25 +221,27 @@ export default function SortableWidgetCard({
           <GripHorizontal className="w-3.5 h-3.5" />
         </button>
 
-        {/* Кнопка быстрого выбора ширины (1/6..6/6) и сброса размера */}
+        {/* Кнопка быстрого выбора ширины (1/6..6/6) и сброса размера (скрыта на 1-колоночных телефонах) */}
         <div ref={menuRef} className="relative flex justify-end w-12">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setMenuOpen((v) => !v);
-            }}
-            title="Размер карточки"
-            aria-label="Настроить размер карточки"
-            className={`inline-flex h-5 items-center gap-0.5 rounded-lg border px-1.5 font-mono text-[10px] font-medium transition ${
-              menuOpen
-                ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
-                : 'border-white/10 bg-white/[0.04] text-slate-400 hover:border-sky-300/35 hover:text-sky-200'
-            }`}
-          >
-            <SlidersHorizontal className="w-2.5 h-2.5" />
-            <span>{colSpan}/6</span>
-          </button>
+          {gridColumns > 1 && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenuOpen((v) => !v);
+              }}
+              title="Размер карточки"
+              aria-label="Настроить размер карточки"
+              className={`inline-flex h-5 items-center gap-0.5 rounded-lg border px-1.5 font-mono text-[10px] font-medium transition ${
+                menuOpen
+                  ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
+                  : 'border-white/10 bg-white/[0.04] text-slate-400 hover:border-sky-300/35 hover:text-sky-200'
+              }`}
+            >
+              <SlidersHorizontal className="w-2.5 h-2.5" />
+              <span>{colSpan}/6</span>
+            </button>
+          )}
 
           {menuOpen && (
             <div className="absolute right-0 top-6 z-50 w-48 rounded-2xl border border-white/15 bg-slate-950/92 p-2.5 shadow-2xl backdrop-blur-xl space-y-2.5">
@@ -332,33 +350,37 @@ export default function SortableWidgetCard({
         </div>
       )}
 
-      {/* Ручка ресайза: нижний край (высота вниз) */}
-      <div
-        role="separator"
-        aria-orientation="horizontal"
-        aria-label="Изменить высоту карточки"
-        onPointerDown={startResize('y')}
-        className="absolute left-8 right-8 -bottom-1 z-20 h-2.5 cursor-ns-resize touch-none group flex items-center"
-      >
-        <span className="mx-auto block h-[3px] w-14 rounded-full bg-sky-300/0 transition group-hover:bg-sky-400/55" />
-      </div>
+      {/* Ручка ресайза: нижний край (высота вниз, только для Bento-сетки >= 3 колонок) */}
+      {gridColumns >= 3 && (
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Изменить высоту карточки"
+          onPointerDown={startResize('y')}
+          className="absolute left-8 right-8 -bottom-1 z-20 h-2.5 cursor-ns-resize touch-none group flex items-center"
+        >
+          <span className="mx-auto block h-[3px] w-14 rounded-full bg-sky-300/0 transition group-hover:bg-sky-400/55" />
+        </div>
+      )}
 
-      {/* Ручка ресайза: правый нижний угол (ширина + высота) */}
-      <div
-        role="presentation"
-        aria-label="Изменить размер карточки"
-        onPointerDown={startResize('xy')}
-        className="absolute right-0.5 bottom-0.5 z-30 flex h-5 w-5 cursor-nwse-resize items-end justify-end p-1 touch-none text-slate-400/45 transition hover:text-sky-300"
-      >
-        <svg viewBox="0 0 12 12" className="h-3 w-3" fill="none" aria-hidden="true">
-          <path
-            d="M11 3L3 11M11 7L7 11"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-          />
-        </svg>
-      </div>
+      {/* Ручка ресайза: правый нижний угол (ширина + высота, только >= 3 колонок) */}
+      {gridColumns >= 3 && (
+        <div
+          role="presentation"
+          aria-label="Изменить размер карточки"
+          onPointerDown={startResize('xy')}
+          className="absolute right-0.5 bottom-0.5 z-30 flex h-5 w-5 cursor-nwse-resize items-end justify-end p-1 touch-none text-slate-400/45 transition hover:text-sky-300"
+        >
+          <svg viewBox="0 0 12 12" className="h-3 w-3" fill="none" aria-hidden="true">
+            <path
+              d="M11 3L3 11M11 7L7 11"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
+          </svg>
+        </div>
+      )}
     </article>
   );
 }

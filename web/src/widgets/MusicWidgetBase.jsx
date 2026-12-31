@@ -397,7 +397,7 @@ export default function MusicWidgetBase({
       {/* Безопасный встроенный плеер, стеклянная заглушка паузы или пустое состояние */}
       {activePlaylist ? (
         isMuted ? (
-          <div className="flex flex-1 min-h-[168px] flex-col items-center justify-center rounded-2xl border border-amber-400/25 bg-black/25 px-4 py-6 text-center backdrop-blur-md">
+          <div className="flex flex-1 min-h-[124px] sm:min-h-[156px] flex-col items-center justify-center rounded-2xl border border-amber-400/25 bg-black/25 px-4 py-4 sm:py-6 text-center backdrop-blur-md">
             <div className="mb-2.5 flex h-10 w-10 items-center justify-center rounded-2xl border border-amber-400/30 bg-amber-500/15 text-amber-200">
               <VolumeX className="w-5 h-5" />
             </div>
@@ -444,7 +444,7 @@ export default function MusicWidgetBase({
           </div>
         )
       ) : (
-        <div className="flex flex-1 min-h-[160px] flex-col items-center justify-center rounded-2xl border border-dashed border-white/12 bg-black/15 px-4 py-6 text-center">
+        <div className="flex flex-1 min-h-[120px] sm:min-h-[152px] flex-col items-center justify-center rounded-2xl border border-dashed border-white/12 bg-black/15 px-4 py-4 sm:py-6 text-center">
           <ServiceIcon className="w-7 h-7 text-slate-400/75 mb-2" />
           <p className="text-xs font-medium text-slate-200">
             Плейлистов пока нет
