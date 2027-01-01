@@ -219,8 +219,8 @@ const LiveClock = memo(function LiveClock() {
   }, []);
 
   return (
-    <div className="flex items-baseline gap-2 border-l border-white/15 pl-2.5 sm:pl-3.5">
-      <span className="font-mono text-base sm:text-xl lg:text-2xl font-bold tracking-wider text-white whitespace-nowrap">
+    <div className="flex items-baseline gap-2 border-l border-white/15 pl-2 sm:pl-3.5">
+      <span className="font-mono text-[15px] sm:text-xl lg:text-2xl font-bold tracking-wide sm:tracking-wider text-white whitespace-nowrap">
         {formatClock(now)}
       </span>
       <span className="hidden xl:inline text-xs font-medium capitalize text-slate-300/90 whitespace-nowrap">
@@ -1289,11 +1289,7 @@ export default function App() {
     }
   };
 
-  const effectiveTimeOfDay = isNewYearMode
-    ? 'night'
-    : settings.timeMode === 'day'
-      ? 'day'
-      : 'night';
+  const effectiveTimeOfDay = settings.timeMode === 'day' ? 'day' : 'night';
   const isDay = effectiveTimeOfDay === 'day';
 
   const activeWidgets = useMemo(() => {
@@ -1440,10 +1436,16 @@ export default function App() {
         </div>
       )}
 
-      {/* Новогодний зимний фон + лёгкий canvas-снегопад (плавный кроссфейд 700ms) */}
+      {/* Новогодний вариант текущего фона (горы/озеро/джунгли × день/ночь) + снегопад */}
       {nyMounted && !hubConcealed && (
         <>
-          <NewYearBackdrop visible={nyVisible} />
+          <NewYearBackdrop
+            landscapeId={settings.landscapeId}
+            timeMode={effectiveTimeOfDay}
+            brightness={settings.brightness}
+            dimming={settings.dimming}
+            visible={nyVisible}
+          />
           <SnowfallOverlay visible={nyVisible} />
         </>
       )}
@@ -1453,9 +1455,9 @@ export default function App() {
           - порядок вкладок: сначала «Хаб», затем «Виджеты»
           - на узких экранах перенос действий на вторую строку с justify-center */}
       <header
-        className={`nexus-glass relative z-30 mx-auto mb-4 sm:mb-5 flex max-w-[1600px] flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3 py-2 sm:gap-2.5 sm:px-4`}
+        className={`nexus-glass relative z-30 mx-auto mb-4 sm:mb-5 flex max-w-[1600px] flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-2.5 py-2 sm:gap-2.5 sm:px-4`}
       >
-        <div className="flex min-w-0 shrink items-center gap-2 sm:gap-2.5">
+        <div className="flex min-w-0 shrink items-center gap-1.5 sm:gap-2.5">
           {/* Бренд NEXUS (логотип всегда виден, надпись скрывается на средних ширинах) */}
           <div className="flex shrink-0 items-center gap-2">
             <NexusLogo size={34} animated />
@@ -1500,7 +1502,7 @@ export default function App() {
             type="button"
             onClick={() => setActiveTab('hub')}
             title="Рабочий хаб"
-            className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+            className={`flex items-center gap-1 sm:gap-1.5 whitespace-nowrap rounded-lg px-2 sm:px-2.5 py-1 text-xs font-medium transition ${
               activeTab === 'hub'
                 ? isDay
                   ? 'nexus-nav-active'
@@ -1518,7 +1520,7 @@ export default function App() {
             type="button"
             onClick={() => setActiveTab('catalog')}
             title="Выбор виджетов"
-            className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+            className={`flex items-center gap-1 sm:gap-1.5 whitespace-nowrap rounded-lg px-2 sm:px-2.5 py-1 text-xs font-medium transition ${
               activeTab === 'catalog'
                 ? isDay
                   ? 'nexus-nav-active'
@@ -1531,8 +1533,10 @@ export default function App() {
           </button>
         </nav>
 
-        {/* Компактная группа действий справа (без растягивания и без пропадания кнопок) */}
-        <div className="flex w-full flex-wrap items-center justify-center gap-1.5 border-t border-white/10 pt-1.5 sm:w-fit sm:shrink-0 sm:flex-nowrap sm:justify-end sm:gap-1.5 sm:border-t-0 sm:pt-0">
+        {/* Компактная группа действий справа:
+            на < 640px — ровно 1 компактная строка без переноса на 3-ю строку;
+            на >= 640px — плотная группа w-fit shrink-0 без дыр. */}
+        <div className="flex w-full flex-nowrap items-center justify-center gap-1 border-t border-white/10 pt-1.5 sm:w-fit sm:shrink-0 sm:justify-end sm:gap-1.5 sm:border-t-0 sm:pt-0">
           {isNewYearMode && <NewYearCountdown />}
 
           <AmbientMenuButton />
@@ -1541,15 +1545,15 @@ export default function App() {
             type="button"
             onClick={toggleNewYearMode}
             aria-label={isNewYearMode ? 'Выключить новогодний режим' : 'Включить новогодний режим'}
-            title="Новогодний режим (зимние пейзажи, снегопад, сугробы и таймер)"
-            className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border text-xs font-semibold transition-all duration-300 ${
+            title="Новогодний режим (зимние варианты фонов, снегопад, сугробы и таймер)"
+            className={`flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border text-xs font-semibold transition-all duration-300 sm:h-8 ${
               isNewYearMode
-                ? 'border-cyan-300/55 bg-cyan-400/24 px-3 text-cyan-100 shadow-sm shadow-cyan-500/25 hover:bg-cyan-400/32'
-                : 'border-white/15 bg-white/[0.08] px-2 text-slate-200 hover:border-cyan-300/35 hover:bg-cyan-500/15 hover:text-white'
+                ? 'w-7 border-cyan-300/55 bg-cyan-400/24 text-cyan-100 shadow-sm shadow-cyan-500/25 hover:bg-cyan-400/32 sm:w-auto sm:px-3'
+                : 'w-7 border-white/15 bg-white/[0.08] text-slate-200 hover:border-cyan-300/35 hover:bg-cyan-500/15 hover:text-white sm:w-8'
             }`}
           >
             <Snowflake className={`w-3.5 h-3.5 shrink-0 ${isNewYearMode ? 'text-cyan-200 animate-spin [animation-duration:9s]' : 'text-sky-300'}`} />
-            <span className={isNewYearMode ? 'inline' : 'hidden'}>Новый год</span>
+            <span className={isNewYearMode ? 'hidden sm:inline' : 'hidden'}>Новый год</span>
           </button>
 
           <button
@@ -1557,8 +1561,8 @@ export default function App() {
             onClick={toggleTimeMode}
             aria-label={isDay ? 'Переключить на ночной пейзаж' : 'Переключить на дневной пейзаж'}
             title="Переключить режим День / Ночь"
-            className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border text-xs font-semibold transition-all duration-300 ${
-              !isNewYearMode ? 'px-3' : 'px-2'
+            className={`flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border text-xs font-semibold transition-all duration-300 sm:h-8 ${
+              !isNewYearMode ? 'w-7 sm:w-auto sm:px-3' : 'w-7 sm:w-8'
             } ${
               isDay
                 ? 'border-amber-300/40 bg-amber-400/18 text-amber-100 hover:bg-amber-400/28'
@@ -1570,7 +1574,7 @@ export default function App() {
             ) : (
               <Moon className="w-3.5 h-3.5 shrink-0 text-sky-300" />
             )}
-            <span className={!isNewYearMode ? 'inline' : 'hidden'}>
+            <span className={!isNewYearMode ? 'hidden sm:inline' : 'hidden'}>
               {isDay ? 'День' : 'Ночь'}
             </span>
           </button>
@@ -1585,7 +1589,7 @@ export default function App() {
             }}
             aria-label="Открыть настройки"
             title="Настройки оформления и интерфейса"
-            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition ${
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition sm:h-8 sm:w-8 ${
               settingsOpen
                 ? 'border-sky-400/50 bg-sky-500/25 text-sky-200'
                 : 'border-white/15 bg-white/[0.08] text-white hover:bg-white/[0.16]'
@@ -1599,7 +1603,7 @@ export default function App() {
             onClick={toggleFullscreen}
             aria-label={isFullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'}
             title={isFullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'}
-            className="flex h-8 w-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-white/15 bg-white/[0.08] text-xs font-medium text-white transition hover:bg-white/[0.16] 2xl:w-auto 2xl:gap-1.5 2xl:px-2.5"
+            className="flex h-7 w-7 shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-white/15 bg-white/[0.08] text-xs font-medium text-white transition hover:bg-white/[0.16] sm:h-8 sm:w-8 2xl:w-auto 2xl:gap-1.5 2xl:px-2.5"
           >
             {isFullscreen ? (
               <Minimize2 className="w-3.5 h-3.5 shrink-0" />

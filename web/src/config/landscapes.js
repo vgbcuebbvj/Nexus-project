@@ -8,6 +8,16 @@ function getLocalBackground(filename) {
   return localBackgroundModules[key] || null;
 }
 
+export function getNewYearBackground(landscapeId, timeMode) {
+  const safeMode = timeMode === 'day' ? 'day' : 'night';
+  const nyImage = getLocalBackground(`${landscapeId}-${safeMode}-ny.jpg`);
+  const baseImage = getLocalBackground(`${landscapeId}-${safeMode}.jpg`);
+  return {
+    image: nyImage || baseImage || null,
+    isSyncedNy: Boolean(nyImage),
+  };
+}
+
 export const TIME_MODES = [
   { id: 'day', label: 'День' },
   { id: 'night', label: 'Ночь' },

@@ -70,7 +70,7 @@ export default function AmbientMenuButton() {
         aria-label="Меню фоновой музыки"
         aria-expanded={open}
         title="Фоновая музыка и управление источниками звука"
-        className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition ${
+        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-medium transition sm:h-8 sm:w-8 xl:w-auto xl:gap-1.5 xl:px-2.5 ${
           open
             ? 'border-sky-400/55 bg-sky-500/25 text-sky-100'
             : isAmbientActive

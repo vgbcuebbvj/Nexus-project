@@ -51,7 +51,7 @@ function NewYearCountdown() {
           ? 'С праздником!'
           : 'Обратный отсчёт до Нового года (1 января, 00:00:00)'
       }
-      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium shadow-sm ${
+      className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 text-[10px] font-medium shadow-sm sm:h-8 sm:gap-1.5 sm:px-2.5 sm:text-[11px] ${
         snapshot.isNewYear
           ? 'border-amber-300/50 bg-amber-400/20 text-amber-100'
           : 'border-cyan-300/35 bg-sky-500/18 text-sky-100'

@@ -10,10 +10,11 @@ export default function AuthButton() {
         type="button"
         onClick={openAuthModal}
         title="Войти в аккаунт для облачной синхронизации"
-        className="flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-3 text-xs font-medium text-white transition hover:border-sky-300/40 hover:bg-sky-500/20"
+        aria-label="Войти в аккаунт"
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-xs font-medium text-white transition hover:border-sky-300/40 hover:bg-sky-500/20 sm:h-8 sm:w-auto sm:gap-1.5 sm:px-2.5"
       >
         <LogIn className="w-3.5 h-3.5 text-sky-300" />
-        <span>Войти</span>
+        <span className="hidden sm:inline">Войти</span>
       </button>
     );
   }
@@ -37,9 +38,9 @@ export default function AuthButton() {
               ? `Ошибка: ${syncState.error}`
               : 'Локальный кэш'
       }`}
-      className="flex h-8 items-center gap-2 rounded-full border border-white/15 bg-white/[0.08] pl-1 pr-2.5 text-xs font-medium text-white transition hover:border-sky-300/40 hover:bg-white/[0.14]"
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-xs font-medium text-white transition hover:border-sky-300/40 hover:bg-white/[0.14] sm:h-8 sm:w-auto sm:gap-2 sm:pl-1 sm:pr-2.5"
     >
-      <span className="relative flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-indigo-500 text-[11px] font-bold text-white shadow">
+      <span className="relative flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-sky-500 to-indigo-500 text-[10px] font-bold text-white shadow sm:h-6 sm:w-6 sm:text-[11px]">
         {initial}
         <span
           className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border border-slate-900 ${
