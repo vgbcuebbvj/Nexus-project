@@ -30,17 +30,18 @@ function saveSceneId(id) {
   }
 }
 
-function NewYearBackdrop() {
+function NewYearBackdrop({ visible = true }) {
   const [sceneIdx, setSceneIdx] = useState(loadSceneIndex);
 
-  // Плавное переключение сцен каждые 25 сек (на паузе при скрытой вкладке)
+  // Плавное переключение сцен каждые 25 сек (на паузе при скрытой вкладке или выключенном режиме)
   useEffect(() => {
+    if (!visible) return undefined;
     const id = setInterval(() => {
       if (document.hidden) return;
       setSceneIdx((prev) => (prev + 1) % SCENES.length);
     }, 25_000);
     return () => clearInterval(id);
-  }, []);
+  }, [visible]);
 
   const handleSelect = (idx) => {
     setSceneIdx(idx);
@@ -49,9 +50,11 @@ function NewYearBackdrop() {
 
   return (
     <>
-      {/* Полноценные зимние / новогодние пейзажи с плавным crossfade */}
+      {/* Полноценные зимние / новогодние пейзажи с плавным кроссфейдом (700ms ease-in-out) */}
       <div
-        className="fixed inset-0 z-[1] overflow-hidden bg-[#050d1a] pointer-events-none"
+        className={`fixed inset-0 z-[1] overflow-hidden bg-[#050d1a] pointer-events-none transition-opacity duration-700 ease-in-out ${
+          visible ? 'opacity-100' : 'opacity-0'
+        }`}
         aria-hidden="true"
       >
         {SCENES.map((scene, idx) => {
@@ -106,7 +109,9 @@ function NewYearBackdrop() {
 
       {/* Компактный переключатель 3 новогодних пейзажей внизу слева */}
       <div
-        className="fixed z-30 hidden sm:flex items-center gap-1 rounded-full border border-cyan-200/20 bg-slate-950/65 px-2 py-1 text-[10px] text-slate-200 shadow-lg backdrop-blur-md"
+        className={`fixed z-30 hidden sm:flex items-center gap-1 rounded-full border border-cyan-200/20 bg-slate-950/65 px-2 py-1 text-[10px] text-slate-200 shadow-lg backdrop-blur-md transition-opacity duration-500 ease-in-out ${
+          visible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
         style={{
           bottom: 'max(0.875rem, env(safe-area-inset-bottom))',
           left: 'max(1rem, env(safe-area-inset-left))',

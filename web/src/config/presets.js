@@ -1,51 +1,23 @@
-import { Code2, Coffee, GraduationCap } from 'lucide-react';
-
-export const BUILTIN_PRESETS = [
-  {
-    id: 'study',
-    label: 'Учёба',
-    icon: GraduationCap,
-    description: 'Таймер, Заметки, Калькулятор, Шпаргалка',
-    apps: ['timer', 'calc', 'snippets'],
-    layouts: {
-      timer: { colSpan: 4, rowSpan: 3 },
-      calc: { colSpan: 2, rowSpan: 3 },
-      snippets: { colSpan: 6, rowSpan: 3 },
-    },
-    openNotes: true, // Заметки находятся в боковой закладке справа
-  },
-  {
-    id: 'code',
-    label: 'Код',
-    icon: Code2,
-    description: 'ИИ-ассистент, Шпаргалка, Быстрые ссылки, Конвертер',
-    apps: ['ai', 'converter', 'links', 'snippets'],
-    layouts: {
-      ai: { colSpan: 4, rowSpan: 4 },
-      converter: { colSpan: 2, rowSpan: 2 },
-      links: { colSpan: 2, rowSpan: 2 },
-      snippets: { colSpan: 6, rowSpan: 3 },
-    },
-    openNotes: false,
-  },
-  {
-    id: 'relax',
-    label: 'Отдых',
-    icon: Coffee,
-    description: 'Spotify, Яндекс Музыка, Таймер',
-    apps: ['spotify', 'yandexMusic', 'timer'],
-    layouts: {
-      spotify: { colSpan: 3, rowSpan: 4 },
-      yandexMusic: { colSpan: 3, rowSpan: 4 },
-      timer: { colSpan: 6, rowSpan: 3 },
-    },
-    openNotes: false,
-  },
-];
-
 export const CUSTOM_PRESETS_STORAGE_KEY = 'nexus_custom_presets_v1';
+export const PRESETS_ENABLED_STORAGE_KEY = 'nexus_presets_enabled_v1';
 export const WIDGET_ORDER_STORAGE_KEY = 'nexus_widget_order_v1';
 export const WIDGET_LAYOUTS_STORAGE_KEY = 'nexus_widget_layouts_v1';
+
+export function loadPresetsEnabled() {
+  try {
+    return localStorage.getItem(PRESETS_ENABLED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function savePresetsEnabled(enabled) {
+  try {
+    localStorage.setItem(PRESETS_ENABLED_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export const MIN_COL_SPAN = 1;
 export const MAX_COL_SPAN = 6;

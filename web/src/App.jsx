@@ -41,17 +41,19 @@ import HexGlobeSelector from './components/HexGlobeSelector';
 import NewYearBackdrop from './components/NewYearBackdrop';
 import NewYearCountdown from './components/NewYearCountdown';
 import NexusLogo from './components/NexusLogo';
+import PresetBuilderModal from './components/PresetBuilderModal';
 import SettingsDrawer from './components/SettingsDrawer';
 import SnowfallOverlay from './components/SnowfallOverlay';
 import SortableWidgetCard from './components/SortableWidgetCard';
 import {
-  BUILTIN_PRESETS,
   filterValidPresetApps,
   loadCustomPresets,
+  loadPresetsEnabled,
   loadWidgetLayouts,
   loadWidgetOrder,
   sanitizeLayoutsMap,
   saveCustomPresets,
+  savePresetsEnabled,
   saveWidgetLayouts,
   saveWidgetOrder,
   serializeLayouts,
@@ -221,7 +223,7 @@ const LiveClock = memo(function LiveClock() {
       <span className="font-mono text-base sm:text-xl lg:text-2xl font-bold tracking-wider text-white whitespace-nowrap">
         {formatClock(now)}
       </span>
-      <span className="hidden md:inline text-xs font-medium capitalize text-slate-300/90 whitespace-nowrap">
+      <span className="hidden xl:inline text-xs font-medium capitalize text-slate-300/90 whitespace-nowrap">
         {formatDateLabel(now)}
       </span>
     </div>
@@ -492,6 +494,9 @@ function NotesDrawer({
 export default function App() {
   const [settings, setSettings] = useState(loadNexusSettings);
   const [isNewYearMode, setIsNewYearMode] = useState(loadNewYearMode);
+  const [nyMounted, setNyMounted] = useState(loadNewYearMode);
+  const [nyVisible, setNyVisible] = useState(loadNewYearMode);
+  const nyTimerRef = useRef(null);
   const rootContainerRef = useRef(null);
   const dragShakeRef = useRef({ lastX: 0, lastDir: 0, flips: 0, resetAt: 0 });
   const [guestOnboardingDone, setGuestOnboardingDone] = useState(loadOnboardingDone);
@@ -511,10 +516,10 @@ export default function App() {
   const [widgetOrder, setWidgetOrder] = useState(loadWidgetOrder);
   const [widgetLayouts, setWidgetLayouts] = useState(loadWidgetLayouts);
   const [customPresets, setCustomPresets] = useState(loadCustomPresets);
+  const [presetsEnabled, setPresetsEnabled] = useState(loadPresetsEnabled);
   const [activePresetId, setActivePresetId] = useState(null);
   const [presetNotice, setPresetNotice] = useState('');
-  const [savingPreset, setSavingPreset] = useState(false);
-  const [presetNameDraft, setPresetNameDraft] = useState('');
+  const [presetBuilderOpen, setPresetBuilderOpen] = useState(false);
   const { userId: authUserId, authLoading, updateSyncMeta } = useAuth();
   const [notes, setNotes] = useState(loadCachedNotes);
   const [syncStatus, setSyncStatus] = useState('local'); // supabase | local
@@ -718,6 +723,7 @@ export default function App() {
 
           const nextUiConfig = {
             custom_presets: guestPresets,
+            presets_enabled: loadPresetsEnabled(),
             layouts: serializeLayouts(
               guestOrder.length > 0 ? guestOrder : guestApps,
               guestLayouts,
@@ -813,6 +819,10 @@ export default function App() {
               );
               setWidgetOrder(cleanOrder);
               writeScopedJson(STORAGE_KEYS.widgetOrder, cleanOrder, authUserId);
+            }
+            if (typeof remoteUiConfig.presets_enabled === 'boolean') {
+              setPresetsEnabled(remoteUiConfig.presets_enabled);
+              savePresetsEnabled(remoteUiConfig.presets_enabled);
             }
             if (Array.isArray(remoteUiConfig.custom_presets)) {
               setCustomPresets(remoteUiConfig.custom_presets);
@@ -934,9 +944,29 @@ export default function App() {
   };
 
   const toggleNewYearMode = () => {
+    if (nyTimerRef.current) clearTimeout(nyTimerRef.current);
+
     setIsNewYearMode((prev) => {
       const next = !prev;
       saveNewYearMode(next);
+
+      if (next) {
+        // Сначала монтируем слой в opacity: 0, затем на следующем кадре плавно проявляем
+        setNyMounted(true);
+        setNyVisible(false);
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            setNyVisible(true);
+          });
+        });
+      } else {
+        // Сначала плавно затухаем (700ms), потом размонтируем canvas и обработчики
+        setNyVisible(false);
+        nyTimerRef.current = setTimeout(() => {
+          setNyMounted(false);
+        }, 720);
+      }
+
       return next;
     });
   };
@@ -1068,36 +1098,46 @@ export default function App() {
     [widgetLayouts, persistWorkspaceSettings],
   );
 
-  const handleSaveCustomPreset = useCallback(
-    (e) => {
-      e.preventDefault();
-      const label = presetNameDraft.trim();
-      if (!label || selectedApps.length === 0) return;
+  const togglePresetsEnabled = useCallback(
+    (nextVal) => {
+      const enabled = Boolean(nextVal);
+      setPresetsEnabled(enabled);
+      savePresetsEnabled(enabled);
+      extraUiConfigRef.current = {
+        ...extraUiConfigRef.current,
+        presets_enabled: enabled,
+      };
+      persistWorkspaceSettings({});
+    },
+    [persistWorkspaceSettings],
+  );
 
-      const rank = new Map(widgetOrder.map((id, idx) => [id, idx]));
-      const orderedSelection = [...selectedApps].sort(
-        (a, b) => (rank.has(a) ? rank.get(a) : 1000) - (rank.has(b) ? rank.get(b) : 1000),
-      );
+  const handleCreatePresetFromBuilder = useCallback(
+    ({ label, apps }) => {
+      const cleanLabel = String(label || '').trim();
+      const validApps = filterValidPresetApps(apps, VALID_APP_IDS);
+      if (!cleanLabel || validApps.length === 0) return;
+
       const snapshotLayouts = {};
-      for (const id of orderedSelection) {
+      for (const id of validApps) {
         snapshotLayouts[id] = widgetLayouts[id] || getDefaultWidgetLayout(id);
       }
 
       const newPreset = {
         id: `custom-${Math.random().toString(36).slice(2, 8)}`,
-        label,
-        apps: orderedSelection,
+        label: cleanLabel,
+        apps: validApps,
         layouts: snapshotLayouts,
         openNotes: false,
       };
       const nextPresets = [...customPresets, newPreset];
       persistWorkspaceSettings({ nextPresets });
       setActivePresetId(newPreset.id);
-      setPresetNameDraft('');
-      setSavingPreset(false);
-      setPresetNotice(`Пресет «${label}» сохранён (${orderedSelection.length} видж., с размерами).`);
+      setPresetNotice(
+        `Пресет «${cleanLabel}» добавлен (${validApps.length} видж., с сохранением размеров).`,
+      );
     },
-    [presetNameDraft, selectedApps, widgetOrder, widgetLayouts, customPresets, persistWorkspaceSettings],
+    [customPresets, widgetLayouts, persistWorkspaceSettings],
   );
 
   const handleDeleteCustomPreset = useCallback(
@@ -1300,6 +1340,7 @@ export default function App() {
     return () => {
       if (globeTimerRef.current) clearTimeout(globeTimerRef.current);
       if (themeSwitchTimerRef.current) clearTimeout(themeSwitchTimerRef.current);
+      if (nyTimerRef.current) clearTimeout(nyTimerRef.current);
     };
   }, []);
 
@@ -1382,46 +1423,51 @@ export default function App() {
         }`}
         aria-hidden={hubConcealed}
       >
-      {/* Не рендерим скрытый фон-пейзаж с blur пока открыта 3D-сфера */}
+      {/* Обычный пейзаж (плавно затухает при включении новогоднего режима) */}
       {!hubConcealed && (
-        <LandscapeBackdrop
-          landscapeId={settings.landscapeId}
-          timeMode={effectiveTimeOfDay}
-          brightness={settings.brightness}
-          dimming={settings.dimming}
-        />
+        <div
+          className={`pointer-events-none fixed inset-0 z-0 transition-opacity duration-700 ease-in-out ${
+            nyVisible ? 'opacity-0' : 'opacity-100'
+          }`}
+          aria-hidden="true"
+        >
+          <LandscapeBackdrop
+            landscapeId={settings.landscapeId}
+            timeMode={effectiveTimeOfDay}
+            brightness={settings.brightness}
+            dimming={settings.dimming}
+          />
+        </div>
       )}
 
-      {/* Новогодний зимний фон с северным сиянием и боке + лёгкий canvas-снегопад */}
-      {isNewYearMode && !hubConcealed && (
+      {/* Новогодний зимний фон + лёгкий canvas-снегопад (плавный кроссфейд 700ms) */}
+      {nyMounted && !hubConcealed && (
         <>
-          <NewYearBackdrop />
-          <SnowfallOverlay />
+          <NewYearBackdrop visible={nyVisible} />
+          <SnowfallOverlay visible={nyVisible} />
         </>
       )}
 
       {/* Верхняя панель NEXUS:
-          < 640px (телефоны)      -> 2 компактные строки (лого/часы/вкладки сверху, действия снизу)
-          640–1199px (планшеты)   -> 1 строка, при нехватке ширины скролл только внутри блока кнопок
-          >= 1200px (десктоп)     -> единая строка с полными подписями */}
+          - плотная группа действий справа без дыр (w-fit shrink-0)
+          - порядок вкладок: сначала «Хаб», затем «Виджеты»
+          - на узких экранах перенос действий на вторую строку с justify-center */}
       <header
-        className={`nexus-glass relative z-30 mx-auto mb-4 sm:mb-5 flex max-w-[1600px] flex-wrap sm:flex-nowrap items-center justify-between ${
-          isNewYearMode ? 'gap-2 px-3 py-2 sm:gap-2 sm:px-3.5' : 'gap-2 px-3 py-2 sm:gap-2.5 sm:px-4'
-        }`}
+        className={`nexus-glass relative z-30 mx-auto mb-4 sm:mb-5 flex max-w-[1600px] flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3 py-2 sm:gap-2.5 sm:px-4`}
       >
-        <div className={`flex items-center shrink-0 min-w-0 ${isNewYearMode ? 'gap-2' : 'gap-2 sm:gap-3'}`}>
-          {/* Бренд NEXUS */}
-          <div className="flex items-center gap-2 shrink-0">
-            <NexusLogo size={isNewYearMode ? 32 : 34} animated />
-            <div className="leading-none hidden md:block">
+        <div className="flex min-w-0 shrink items-center gap-2 sm:gap-2.5">
+          {/* Бренд NEXUS (логотип всегда виден, надпись скрывается на средних ширинах) */}
+          <div className="flex shrink-0 items-center gap-2">
+            <NexusLogo size={34} animated />
+            <div className="leading-none hidden 2xl:block">
               <div className="text-sm font-bold tracking-[0.2em] text-white">NEXUS</div>
-              <div className="hidden 2xl:block text-[9px] uppercase tracking-[0.18em] text-slate-300/75 mt-0.5">
+              <div className="text-[9px] uppercase tracking-[0.18em] text-slate-300/75 mt-0.5">
                 Workspace
               </div>
             </div>
           </div>
 
-          {/* Часы и дата (изолированный компонент — не перерисовывает весь сайт каждую секунду) */}
+          {/* Часы и дата (дата скрывается ниже xl) */}
           <LiveClock />
 
           {/* Живая погода в Ташкенте (Open-Meteo) */}
@@ -1448,33 +1494,13 @@ export default function App() {
           </button>
         </div>
 
-        {/* Две вкладки */}
+        {/* Две вкладки: сначала «Хаб», затем «Виджеты» */}
         <nav className="inline-flex shrink-0 flex-nowrap rounded-xl border border-white/12 bg-black/25 p-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab('catalog')}
-            title="Выбор приложений"
-            className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg py-1 font-medium transition ${
-              isNewYearMode ? 'px-2 text-xs' : 'px-2 sm:px-2.5 xl:px-3 text-xs xl:text-sm'
-            } ${
-              activeTab === 'catalog'
-                ? isDay
-                  ? 'nexus-nav-active'
-                  : 'bg-white/16 text-white shadow-sm ring-1 ring-white/15'
-                : 'text-slate-300/80 hover:text-white'
-            }`}
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden xl:inline">Выбор приложений</span>
-            <span className="xl:hidden">Виджеты</span>
-          </button>
           <button
             type="button"
             onClick={() => setActiveTab('hub')}
             title="Рабочий хаб"
-            className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg py-1 font-medium transition ${
-              isNewYearMode ? 'px-2 text-xs' : 'px-2 sm:px-2.5 xl:px-3 text-xs xl:text-sm'
-            } ${
+            className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium transition ${
               activeTab === 'hub'
                 ? isDay
                   ? 'nexus-nav-active'
@@ -1483,24 +1509,30 @@ export default function App() {
             }`}
           >
             <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">Рабочий хаб</span>
-            <span className="sm:hidden">Хаб</span>
+            <span>Хаб</span>
             <span className="ml-0.5 rounded-full bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">
               {activeWidgets.length}
             </span>
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('catalog')}
+            title="Выбор виджетов"
+            className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+              activeTab === 'catalog'
+                ? isDay
+                  ? 'nexus-nav-active'
+                  : 'bg-white/16 text-white shadow-sm ring-1 ring-white/15'
+                : 'text-slate-300/80 hover:text-white'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+            <span>Виджеты</span>
+          </button>
         </nav>
 
-        {/* Действия справа:
-            на < 640px переносится аккуратной второй строкой во всю ширину;
-            на 640–1023px прокручивается только этот блок (без обрезки всего header);
-            на >= 1024px overflow-visible чтобы выпадающее меню звука не обрезалось. */}
-        <div
-          className={`no-scrollbar flex w-full sm:w-auto sm:shrink items-center justify-between sm:justify-end overflow-x-auto lg:overflow-visible pt-1.5 sm:pt-0 border-t border-white/10 sm:border-t-0 ${
-            isNewYearMode ? 'gap-1' : 'gap-1 sm:gap-1.5'
-          }`}
-        >
-          {/* Таймер обратного отсчёта до Нового года (только в новогоднем режиме) */}
+        {/* Компактная группа действий справа (без растягивания и без пропадания кнопок) */}
+        <div className="flex w-full flex-wrap items-center justify-center gap-1.5 border-t border-white/10 pt-1.5 sm:w-fit sm:shrink-0 sm:flex-nowrap sm:justify-end sm:gap-1.5 sm:border-t-0 sm:pt-0">
           {isNewYearMode && <NewYearCountdown />}
 
           <AmbientMenuButton />
@@ -1510,14 +1542,14 @@ export default function App() {
             onClick={toggleNewYearMode}
             aria-label={isNewYearMode ? 'Выключить новогодний режим' : 'Включить новогодний режим'}
             title="Новогодний режим (зимние пейзажи, снегопад, сугробы и таймер)"
-            className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border text-xs font-semibold transition ${
+            className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border text-xs font-semibold transition-all duration-300 ${
               isNewYearMode
-                ? 'border-cyan-300/50 bg-cyan-400/22 px-2.5 text-cyan-100 shadow-sm shadow-cyan-500/20 hover:bg-cyan-400/30'
-                : 'border-white/15 bg-white/[0.08] px-2.5 text-slate-200 hover:border-cyan-300/35 hover:bg-cyan-500/15 hover:text-white'
+                ? 'border-cyan-300/55 bg-cyan-400/24 px-3 text-cyan-100 shadow-sm shadow-cyan-500/25 hover:bg-cyan-400/32'
+                : 'border-white/15 bg-white/[0.08] px-2 text-slate-200 hover:border-cyan-300/35 hover:bg-cyan-500/15 hover:text-white'
             }`}
           >
             <Snowflake className={`w-3.5 h-3.5 shrink-0 ${isNewYearMode ? 'text-cyan-200 animate-spin [animation-duration:9s]' : 'text-sky-300'}`} />
-            <span className={isNewYearMode ? 'hidden 2xl:inline' : 'hidden xl:inline'}>Новый год</span>
+            <span className={isNewYearMode ? 'inline' : 'hidden'}>Новый год</span>
           </button>
 
           <button
@@ -1525,8 +1557,8 @@ export default function App() {
             onClick={toggleTimeMode}
             aria-label={isDay ? 'Переключить на ночной пейзаж' : 'Переключить на дневной пейзаж'}
             title="Переключить режим День / Ночь"
-            className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border text-xs font-semibold transition ${
-              isNewYearMode ? 'px-2.5' : 'px-2.5 xl:px-3'
+            className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border text-xs font-semibold transition-all duration-300 ${
+              !isNewYearMode ? 'px-3' : 'px-2'
             } ${
               isDay
                 ? 'border-amber-300/40 bg-amber-400/18 text-amber-100 hover:bg-amber-400/28'
@@ -1538,7 +1570,7 @@ export default function App() {
             ) : (
               <Moon className="w-3.5 h-3.5 shrink-0 text-sky-300" />
             )}
-            <span className={isNewYearMode ? 'hidden 2xl:inline' : 'hidden xl:inline'}>
+            <span className={!isNewYearMode ? 'inline' : 'hidden'}>
               {isDay ? 'День' : 'Ночь'}
             </span>
           </button>
@@ -1567,14 +1599,14 @@ export default function App() {
             onClick={toggleFullscreen}
             aria-label={isFullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'}
             title={isFullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'}
-            className="flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/15 bg-white/[0.08] px-2.5 text-xs font-medium text-white transition hover:bg-white/[0.16]"
+            className="flex h-8 w-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-white/15 bg-white/[0.08] text-xs font-medium text-white transition hover:bg-white/[0.16] 2xl:w-auto 2xl:gap-1.5 2xl:px-2.5"
           >
             {isFullscreen ? (
               <Minimize2 className="w-3.5 h-3.5 shrink-0" />
             ) : (
               <Maximize2 className="w-3.5 h-3.5 shrink-0" />
             )}
-            <span className={isNewYearMode ? 'hidden 2xl:inline' : 'hidden xl:inline'}>
+            <span className="hidden 2xl:inline">
               {isFullscreen ? 'Свернуть' : 'Развернуть'}
             </span>
           </button>
@@ -1685,106 +1717,62 @@ export default function App() {
           className={activeTab === 'hub' ? 'space-y-4' : 'hidden'}
           aria-hidden={activeTab !== 'hub'}
         >
-          {/* Панель пресетов рабочих столов: Учёба / Код / Отдых + свои наборы */}
-          <div className="nexus-glass flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Пресеты:
-              </span>
-              {BUILTIN_PRESETS.map((preset) => {
-                const PresetIcon = preset.icon;
-                const isActive = activePresetId === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => handleApplyPreset(preset)}
-                    title={preset.description}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                      isActive
-                        ? 'border-sky-300/50 bg-sky-500/25 text-white ring-1 ring-sky-400/25'
-                        : 'border-white/10 bg-white/[0.05] text-slate-200 hover:border-white/25 hover:bg-white/[0.1]'
-                    }`}
-                  >
-                    <PresetIcon className="w-3.5 h-3.5 text-sky-300" />
-                    {preset.label}
-                  </button>
-                );
-              })}
+          {/* Панель пресетов (рендерится только когда включён плагин «Пресеты» в настройках) */}
+          {presetsEnabled && (
+            <div className="nexus-glass flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Пресеты:
+                </span>
 
-              {customPresets.map((preset) => {
-                const isActive = activePresetId === preset.id;
-                return (
-                  <div
-                    key={preset.id}
-                    className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs transition ${
-                      isActive
-                        ? 'border-emerald-300/45 bg-emerald-500/20 text-white'
-                        : 'border-white/10 bg-white/[0.04] text-slate-200 hover:bg-white/[0.09]'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleApplyPreset(preset)}
-                      className="inline-flex items-center gap-1.5 font-medium"
-                    >
-                      <Bookmark className="w-3 h-3 text-emerald-300" />
-                      {preset.label}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteCustomPreset(preset.id)}
-                      aria-label={`Удалить пресет ${preset.label}`}
-                      className="ml-0.5 text-slate-500 transition hover:text-rose-400"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
+                {customPresets.length === 0 ? (
+                  <span className="text-xs text-slate-300/85">
+                    Нет пресетов — нажмите «Добавить пресет», чтобы собрать свой набор виджетов.
+                  </span>
+                ) : (
+                  customPresets.map((preset) => {
+                    const isActive = activePresetId === preset.id;
+                    return (
+                      <div
+                        key={preset.id}
+                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs transition ${
+                          isActive
+                            ? 'border-emerald-300/45 bg-emerald-500/20 text-white'
+                            : 'border-white/10 bg-white/[0.04] text-slate-200 hover:bg-white/[0.09]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleApplyPreset(preset)}
+                          className="inline-flex items-center gap-1.5 font-medium"
+                        >
+                          <Bookmark className="w-3 h-3 text-emerald-300" />
+                          {preset.label}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCustomPreset(preset.id)}
+                          aria-label={`Удалить пресет ${preset.label}`}
+                          className="ml-0.5 text-slate-500 transition hover:text-rose-400"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
 
-            <div className="flex items-center gap-2">
-              {savingPreset ? (
-                <form onSubmit={handleSaveCustomPreset} className="flex items-center gap-1.5">
-                  <input
-                    value={presetNameDraft}
-                    onChange={(e) => setPresetNameDraft(e.target.value)}
-                    placeholder="Название пресета..."
-                    autoFocus
-                    className="w-40 rounded-xl border border-white/15 bg-black/40 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-sky-400"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!presetNameDraft.trim() || selectedApps.length === 0}
-                    className="rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-sky-500 disabled:opacity-45"
-                  >
-                    Сохранить
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSavingPreset(false);
-                      setPresetNameDraft('');
-                    }}
-                    className="rounded-xl border border-white/10 p-1.5 text-slate-400 hover:text-white"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </form>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setSavingPreset(true)}
-                  disabled={selectedApps.length === 0}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-sky-300/35 hover:bg-sky-500/15 hover:text-white disabled:opacity-40"
-                >
-                  <BookmarkPlus className="w-3.5 h-3.5 text-sky-300" />
-                  Сохранить текущий набор
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setPresetBuilderOpen(true)}
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-sky-300/35 bg-sky-500/18 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-300/55 hover:bg-sky-500/28 hover:text-white"
+              >
+                <BookmarkPlus className="w-3.5 h-3.5" />
+                Добавить пресет
+              </button>
             </div>
-          </div>
+          )}
 
           {presetNotice && (
             <div className="flex items-center justify-between gap-2 rounded-2xl border border-amber-400/30 bg-amber-500/15 px-4 py-2 text-xs text-amber-100 backdrop-blur-md">
@@ -1844,7 +1832,8 @@ export default function App() {
                         rowSpan={layout.rowSpan}
                         gridColumns={gridColumns}
                         gridWidth={gridWidth}
-                        showSnowCap={isNewYearMode}
+                        showSnowCap={nyMounted}
+                        snowVisible={nyVisible}
                         onResize={handleResizeWidget}
                         onResetSize={handleResetWidgetSize}
                       >
@@ -1883,8 +1872,21 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         settings={settings}
         onUpdate={updateSettings}
+        presetsEnabled={presetsEnabled}
+        onTogglePresets={togglePresetsEnabled}
       />
       </div>
+
+      {/* Конструктор пользовательского пресета */}
+      {presetBuilderOpen && (
+        <PresetBuilderModal
+          open={presetBuilderOpen}
+          apps={APP_CATALOG}
+          initialSelectedApps={selectedApps}
+          onClose={() => setPresetBuilderOpen(false)}
+          onCreatePreset={handleCreatePresetFromBuilder}
+        />
+      )}
 
       {/* Короткий экран проверки сессии Supabase (без мигания 3D-сферы на F5) */}
       {authLoading && (

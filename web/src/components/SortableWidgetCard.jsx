@@ -22,6 +22,7 @@ export default function SortableWidgetCard({
   gridColumns = 6,
   gridWidth = 1200,
   showSnowCap = false,
+  snowVisible = false,
   onResize,
   onResetSize,
   children,
@@ -202,8 +203,8 @@ export default function SortableWidgetCard({
             : ''
       }`}
     >
-      {/* Объёмная волнистая снежная шапка (рендерится только в новогоднем режиме) */}
-      {showSnowCap && <SnowCap />}
+      {/* Объёмная волнистая снежная шапка (плавно проявляется и затухает) */}
+      {showSnowCap && <SnowCap visible={snowVisible} />}
 
       {/* Верхняя полоса управления карточкой: drag-ручка + быстрый выбор размера */}
       <div className="mb-1.5 -mt-2 flex items-center justify-between gap-2 shrink-0">

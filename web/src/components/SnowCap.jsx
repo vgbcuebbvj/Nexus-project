@@ -4,7 +4,7 @@ import { memo, useId } from 'react';
  * Объёмная волнистая снежная шапка (SVG) на верхней границе карточки виджета.
  * Плавно накапливается через CSS scaleY(var(--nexus-snow-level)) на GPU без reflow.
  */
-function SnowCap() {
+function SnowCap({ visible = true }) {
   const uid = useId().replace(/:/g, '');
   const gradId = `snow-grad-${uid}`;
   const highlightId = `snow-hi-${uid}`;
@@ -13,7 +13,9 @@ function SnowCap() {
   return (
     <div
       aria-hidden="true"
-      className="nexus-snow-cap pointer-events-none absolute -top-[4px] left-2 right-2 z-[25] h-[22px] overflow-visible"
+      className={`nexus-snow-cap pointer-events-none absolute -top-[4px] left-2 right-2 z-[25] h-[22px] overflow-visible ${
+        visible ? '' : 'nexus-snow-cap-hidden'
+      }`}
     >
       <svg
         viewBox="0 0 400 26"

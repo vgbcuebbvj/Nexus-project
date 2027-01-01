@@ -1,4 +1,4 @@
-import { Check, Sliders, X } from 'lucide-react';
+import { Bookmark, Check, Sliders, X } from 'lucide-react';
 import { LANDSCAPES } from '../config/landscapes';
 
 function SliderRow({ label, value, min, max, unit, onChange }) {
@@ -28,6 +28,8 @@ export default function SettingsDrawer({
   onClose,
   settings,
   onUpdate,
+  presetsEnabled = false,
+  onTogglePresets,
 }) {
   return (
     <>
@@ -160,6 +162,42 @@ export default function SettingsDrawer({
               unit="%"
               onChange={(cardOpacity) => onUpdate({ cardOpacity })}
             />
+          </section>
+
+          {/* Плагин «Пресеты» */}
+          <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-emerald-400/25 bg-emerald-500/12 text-emerald-300">
+                  <Bookmark className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-white">Пресеты</div>
+                  <p className="text-[11px] leading-snug text-slate-400">
+                    Панель пользовательских наборов виджетов под навбаром
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={presetsEnabled}
+                aria-label="Включить панель пресетов"
+                onClick={() => onTogglePresets?.(!presetsEnabled)}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition ${
+                  presetsEnabled
+                    ? 'border-emerald-300/60 bg-emerald-500/80'
+                    : 'border-white/15 bg-white/10'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                    presetsEnabled ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
           </section>
 
           <p className="text-[11px] leading-relaxed text-slate-400">

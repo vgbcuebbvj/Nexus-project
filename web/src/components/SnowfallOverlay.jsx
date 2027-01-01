@@ -14,7 +14,7 @@ function createFlake(width, height, randomY = false) {
   };
 }
 
-function SnowfallOverlay() {
+function SnowfallOverlay({ visible = true }) {
   const canvasRef = useRef(null);
 
   useEffect(() => {
@@ -169,7 +169,9 @@ function SnowfallOverlay() {
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-[15]"
+      className={`pointer-events-none fixed inset-0 z-[15] transition-opacity duration-700 ease-in-out ${
+        visible ? 'opacity-100' : 'opacity-0'
+      }`}
     />
   );
 }
