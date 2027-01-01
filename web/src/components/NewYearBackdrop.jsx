@@ -57,7 +57,7 @@ function NewYearBackdrop({
       <div
         className="absolute inset-0 transition-colors duration-500"
         style={{
-          backgroundImage: activeVariant.mist,
+          backgroundImage: activeLandscape.id === 'jungle' ? 'none' : activeVariant.mist,
           backgroundColor: `rgba(8, 18, 32, ${((timeMode === 'day' ? Math.max(dimming, 14) : dimming) / 100).toFixed(2)})`,
           backdropFilter:
             overlayBlur > 0.2 ? `blur(${overlayBlur.toFixed(1)}px)` : 'none',
